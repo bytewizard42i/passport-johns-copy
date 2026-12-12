@@ -4,97 +4,223 @@
 
 ## Outcome
 
-The cryptographic operation by which a device authorises Passport account
-operations. Schnorr-on-Jubjub at the user-device layer (verified by
-`experiments/redjubjub-wallet/`). Independent of MCS / threshold-Schnorr
-at the cross-chain layer (which is owned upstream).
+The cryptographic operation by which a device authorises Passport
+account operations. **Set in stone by the account-authorisation MIP,
+published upstream as MIP-0013**: Schnorr on JubJub per device,
+verified in-circuit, instantiating the custody MIP's (MIP-0012)
+authorisation seam. Independent of MCS / threshold-Schnorr at the
+cross-chain layer (which is owned upstream).
+
+The specified shape, answering this canvas's former open question on
+the in-circuit variant:
+
+- **Challenge** — `persistentHash` over a preimage binding a
+  per-circuit domain-separation tag (derived unconditionally as
+  `persistentHash` of the tag zero-padded to 64 bytes), the account's
+  contract address, the signature announcement, the device public key,
+  the full argument list, the witness values the call will consume
+  (AUTH-10 — for a spend, the approver signs over the exact qualified
+  coin), a dedicated authorisation counter (`auth_nonce`, advanced
+  only by seam-gated calls, so permissionless deposits cannot
+  invalidate a pending signature), and the grinding nonce. A signature
+  authorises exactly one call, with exactly these inputs, on exactly
+  one account.
+- **Challenge hash** — `persistentHash` is **SHA-256 over the
+  compiler's field-aligned encoding**, not Poseidon (`transientHash`
+  is the Poseidon-family one). Chosen for its cross-upgrade stability
+  contract: device commitments live in ledger state, the deployed
+  circuit is frozen while signers are rebuilt continually, and
+  independent signers need a challenge function with a fixed public
+  definition. The signer grinds a nonce until the challenge falls
+  below the JubJub subgroup order (~17.5 expected hash evaluations).
+- **Verification** — `s·G == R + c·pk` via `ecMulGenerator`, `ecMul`,
+  `ecAdd`: native Compact built-ins, no foreign-field arithmetic.
+- **Keys** — per-device JubJub keypairs, mutually independent, no HD
+  tree (the MIP's seedlessness invariant). Rotation is an add/remove
+  ceremony; recovery revocation requires atomic entry retirement with the epoch change
+  (MIP-0013 §8/AUTH-6), not an unchecked epoch bump alone.
+- **Threshold profile** — a t-of-n FROST committee registers as a
+  single device entry presenting the joint public key; signature
+  shares aggregate per RFC 9591 and the key is never reconstructed.
+  The verifier is unchanged — the contract cannot tell one signer from
+  a quorum.
+- **Approval / proving separation** — the signer needs JubJub
+  arithmetic and SHA-256 only (no node, prover, or contract runtime);
+  the prover holds the signature, never the key, and can at most
+  execute the one approved call.
+
+Verified end-to-end across language boundaries: the TypeScript rig
+(`experiments/redjubjub-wallet/`) and the pure-Rust rig
+(`experiments/redjubjub-wallet-rs/`) produce interchangeable
+signatures against the same deployed in-circuit verifier. The
+reference implementation (`contract/`) carries this forward as
+MIP-0013 conformance test 7: an independent Rust signer built on the
+published ledger crates produces bit-exact challenges and accepted
+signatures against the deployed standard contract.
+
+**Status 2026/10/17:** [MIP-0030](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0030-ecdsa-account-authorisation.md) is published as **Draft**,
+merged through upstream #374. It specifies the ECDSA signing boundary for
+k1/secp256k1 and r1/WebAuthn P-256, preserving current signing bytes and
+requiring policy enforcement across every verifier accepting a credential.
+It supersedes the former general registry draft and adopts no k1 sunset.
+
+Compact 0.35 exposes native P-256. Merged [Passport #175](https://github.com/midnightntwrk/passport/pull/175)
+implements `wa-json134` (134-byte client JSON, 21-byte origin, 37-byte
+extension-free authenticator data, bound RP/origin and UP+UV). One real Safari
+account-key rotation was accepted on localnet. Automated account measurements
+use software credentials; the k=18 account circuits are distinct from the
+older k=15 midnight-zk experiment. General browser, PRF and caller-bound P-256
+coverage are separate obligations.
+
+The k1 signing envelopes remain 0: SHA-256(challenge), and 1:
+SHA-256(`midnight_signed_message:32:` || challenge); the enrolled selector
+is bound into v2 boot/device commitments. BIP-340 remains experimental work
+outside MIP-0030's scope.
+
+Remaining under #51: per-operation typed encodings and independent vectors,
+common UV policy and downgrade protection across all accepting verifiers,
+key/scalar admissibility mapping, cryptographic review, and explicit
+compatibility with MIP-0021. Existing bytes must not change silently.
+See [status](../STATUS.md) for evidence limits.
+
 
 ## Dependencies
 
-- **C4** — asset-custody choice constrains the signing surface. Per-device
-  keys directly vs. derivation-tree-based keys is open; if C4 picks
-  address-custody, derivation may re-emerge for asset-address generation.
-- **C8** — domain-separation registry. The Schnorr Fiat-Shamir challenge
-  is a `persistentHash` use site and requires a registered prefix; the
-  signing primitive cannot ratify until C8 has assigned one.
-- **C7** — witness handling pipeline.
-- **C6** — proof generation consumes signing inputs.
-- **C9** — device-bound auth produces the key that signs.
+- **C4** — resolved to stateless contract custody; the custody MIP's
+  seam semantics are what this primitive instantiates.
+- **C8** — domain-separation registry. The MIP names its tags against
+  the MPS-0027 registry: `midnight:account:device:v1` for device
+  commitments and `midnight:account:auth:v1:<circuit>` for challenges.
+  Ratification of the registry remains the C8 deliverable.
+- **C7** — witness handling; the authorising material (signature, not
+  key) is transaction witness data.
+- **C6** — proof generation consumes the signature as witness.
+- **C9** — device-bound auth produces / gates the key that signs.
 - **C16** — wallet local storage holds the per-device key.
-- **External** — `experiments/redjubjub-wallet/` and `redjubjub-wallet-rs/`
-  for the verified Schnorr-on-Jubjub implementation.
+- **External** — `experiments/redjubjub-wallet/` and
+  `redjubjub-wallet-rs/` for the verified implementation; an audited
+  MIT-licensed threshold-signatures library (FROST-style RedDSA over
+  JubJub with DKG) for the threshold path.
 
 ## Open questions
 
-**Per-device key directly vs. derivation tree.** Per-device Jubjub keys
-directly, no HD tree at the user layer. If C4 picks address-custody,
-derivation may re-emerge for asset-address generation.
+**Cryptographer review.** The SHA-256 Fiat–Shamir substitution (in
+place of RedJubjub's BLAKE2b), challenge grinding and scalar-domain
+alignment, subgroup/cofactor semantics of Compact's point operations,
+and nonce-generation guidance. An explicit acceptance criterion in the
+MIP's Path to Active — until it concludes, the scheme is
+experimentally validated, not reviewed.
 
-**Key rotation cadence.** Does a device rotate its key periodically, or
-only on revocation? Affects long-term cryptographic hygiene.
+**FROST ciphersuite profiling.** JubJub with the persistentHash
+challenge is a new FROST ciphersuite; its specification and a t-of-n
+committee demonstration against an unmodified contract are tracked in
+the MIP's Path to Active.
 
-**Cross-curve composition.** Passport user-side stays Jubjub. Cross-chain
-operations rely on the upstream MCS for foreign-chain signatures; user
-signs the trade intent in Jubjub, MCS handles the foreign-chain side.
+**Cross-curve composition.** Passport user-side stays JubJub.
+Cross-chain operations rely on the upstream MCS for foreign-chain
+signatures; the user signs the trade intent in JubJub, MCS handles the
+foreign-chain side.
 
-**In-circuit verifiable variant for caller authentication.** A Compact
-contract that gates state changes on `ownPublicKey() == <stored-key>`
-is bypassable — `ownPublicKey()` returns an unverified witness the
-caller controls. Per upstream clarification
-([LFDT-Minokawa/compact#283](https://github.com/LFDT-Minokawa/compact/issues/283)),
-`ownPublicKey()` was never intended for authentication; its intended
-use is providing a withdrawal address for shielded tokens. The
-primitive is not being removed — the upstream response is improved
-documentation. C5's primitive provides the safe pattern for caller
-authentication regardless: the caller submits a Schnorr-on-Jubjub
-signature over the call payload, and the circuit verifies it against
-the stored device key. The remaining question is the variant's shape
-— signature scope (entry point + arguments + nonce), replay protection,
-and whether batch verification is worth the prover-cost saving for
-grant-flow calls.
+**Upstream convergence.** Two upstream twins of this primitive have
+appeared and need an alignment decision. The Compact 0.33.0 standard
+library ships `jubjubSchnorrVerify` and a `JubjubSchnorrSignature`
+type; the ledger's transient-crypto crate now carries its own JubJub
+Schnorr whose challenge is an **untagged** Poseidon `transientHash`
+over the announcement, public key, and message — diverging from
+MIP-0013's domain-separated, cross-upgrade-stable `persistentHash`
+challenge on exactly the two grounds the MIP argues (no
+domain-separation tag; a hash family that is unstable across
+upgrades). To check: whether the stdlib gadget can carry the MIP's
+challenge, and whether upstream will adopt the DST discipline.
+Related: the wallet SDK's next major makes every signing entry point
+asynchronous, citing threshold-MPC coordinators — the FROST-shaped
+seam the threshold profile needs is appearing upstream. Separately,
+the next ledger line adds native ECDSA-secp256k1 ledger keys, which
+together with the verified maintenance-authority upgrade path meets
+both preconditions of the earlier "ECDSA deferred until upgradability
+and native ECDSA" ruling — worth a deliberate re-visit, not an
+automatic switch. **Revisited:** ECDSA enters as registered arms
+beside the JubJub trunk, not as a switch. The k1 arm is Interim with a
+sunset, the r1 arm is the passkey shape, and each verifies in its own
+dedicated circuit, so the trunk pays nothing for their presence.
+
+**ECDSA-arm review.** The WebAuthn envelope binding relation, the
+accept-both-s policy (platform authenticators emit high-s), and the
+weak-key rejections want a cryptographer pass before the schemes draft
+leaves Draft.
 
 ## Failure modes
 
 **Curve mismatch with consumer.** A consumer (e.g., dApp verifier)
 expects ECDSA-secp256k1 and Jubjub Schnorr is unrecognised. *Detection:*
-third-party verification fails.
+third-party verification fails. *Note:* MIP-0003 ledger keys are
+unaffected — this primitive authenticates account operations inside
+circuit logic, not transactions.
 
 **Signing surface leak.** Implementation accidentally exposes signing API
 beyond the trusted boundary. *Detection:* code review reveals callable
 signing path from outside the secure boundary.
 
+**Nonce reuse or bias.** Reusing the Schnorr nonce across two distinct
+challenges reveals the device key algebraically; biased nonces admit
+lattice recovery. *Mitigation:* hedged deterministic derivation
+(RFC 6979-style) per the MIP; FROST nonce-commitment discipline for
+threshold devices.
+
+**Toolchain equality hazard.** compact-runtime 0.15.0 compiled `==` on
+`JubjubPoint` to reference equality, silently breaking verification
+off-circuit ([LFDT-Minokawa/compact#278](https://github.com/LFDT-Minokawa/compact/issues/278)).
+*Mitigation:* the MIP's rejection-matrix conformance tests catch a
+verifier that accepts or rejects everything; pin toolchain versions.
+
 **`ownPublicKey()` impersonation in caller-identity-dependent
 contracts.** Any contract that uses Compact's `ownPublicKey()` as the
-authorisation check (e.g. OpenZeppelin's `Ownable.compact`) is
-bypassable — a caller crafts a proof in which `ownPublicKey()`
-returns the target's key by swapping the wallet provider's
-`coinPublicKey`. *Detection:* an external audit reproduced the attack
-against `example-bboard` and `Ownable.compact` on devnet.
-*Mitigation:* Passport contracts use C5's in-circuit
-signature-verification pattern (see open question above). Per
-upstream clarification
+authorisation check is bypassable — the value is wallet-supplied and
+unverified. Per upstream clarification
 ([LFDT-Minokawa/compact#283](https://github.com/LFDT-Minokawa/compact/issues/283)),
-`ownPublicKey()` is not being removed — it was never intended for
-authentication; its intended use is providing a withdrawal address
-for shielded tokens. The misuse pattern will persist in third-party
-Compact code; the upstream response is improved documentation, not
-deprecation.
+it was never intended for authentication. Both MIP drafts prohibit it;
+this primitive is the safe pattern.
 
 ## Alternatives
 
-**A — Schnorr-on-Jubjub per device** (current — verified by experiments).
-**v1.0 deliverable target.**
+**A — Schnorr-on-Jubjub per device.** **Chosen — specified by the
+account-authorisation MIP; v1.0 deliverable.** Validated by the
+redjubjub experiments.
 
-**B — FROST committee under user control.** Rejected as a v1.0 target —
-the partner-operated cousin is the MVP model below.
+**B — FROST committee under user control.** Subsumed by A: the MIP's
+threshold profile registers any t-of-n committee as a single device
+entry; the verifier is unchanged.
 
-**C — Per-device with periodic rotation** (variant of A with rotation
-policy).
+**C — Per-device with periodic rotation.** Available under A via the
+add/remove-device ceremonies; no protocol change.
 
 **D — FROST-Jubjub via partner-operated MPC committee with DKG.** **MVP
-model (managed signing).** A partner runs MPC nodes; user authenticates via
-OAuth2-shaped flow with a passkey registered to the MPC auth provider.
-DKG ensures no node ever reconstructs the user's private key. Signing is
-collaborative threshold Schnorr over Jubjub. Compatible with P6 (no key
-reconstructed) but **violates P8** (the MPC operator is a required
+model (managed signing).** A partner runs MPC nodes; user authenticates
+via OAuth2-shaped flow with a passkey registered to the MPC auth
+provider. DKG ensures no node ever reconstructs the user's private key.
+Same verification equation as A — the contract cannot tell the
+difference — but **violates P8** (the MPC operator is a required
 service). The v1.0 deliverable retires this in favour of A.
+
+**E — Threshold ECDSA.** Rejected: ECDSA nonce generation has no
+non-interactive threshold analogue, and interactive nonce protocols
+are the failure class behind the published MPC-wallet key-extraction
+attacks.
+
+**F — ECDSA over secp256r1 (WebAuthn assertion).** MIP-0030's r1
+construction; native Compact 0.35 verification and bounded `wa-json134`
+reference evidence. ES256 alone proves neither hardware custody nor a
+particular biometric. Broader browser/profile conformance remains.
+
+**G — ECDSA over secp256k1 (k1 arm).** Co-resident with JubJub;
+MIP-0030 preserves its enrolled signing envelopes and adopts no retirement
+policy. Continued coexistence and any migration require consumer evidence.
+
+
+**H: BIP-340 Schnorr over secp256k1.** **Deferred 2026/10/22.** Compact
+0.35 provides the native point operations used by the standalone verifier
+experiment. Passport does not adopt BIP-340, including for scoped grants:
+the expected proving benefit over k256 or P-256 does not justify another
+supported signature scheme. The experiment and evidence are retained;
+[ACC integration #191](https://github.com/midnightntwrk/passport/pull/191) is
+withdrawn. See the [decision and reconsideration criteria](../../../experiments/bip340-verification/README.md#decision-retain-the-experiment-defer-passport-integration).

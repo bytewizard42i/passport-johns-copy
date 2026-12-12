@@ -2,11 +2,35 @@
 
 **Serves:** P6 · P9.
 
+**Status 2026/10/17:** [MIP-0021](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0021-domain-separation.md) is **Proposed**, published
+via #331. It rejects a central registry, so ADR-0001 below is an earlier local
+choice requiring reconciliation. MIP-0030 explicitly records conflicts with
+existing zero padding, colon-version tags and underscore operation names.
+Preserve existing cryptographic bytes until compatibility/versioning is agreed.
+#14/#44 track the convention/catalogue decision; publication does not close it.
+
 ## Outcome
 
 Cross-cutting hash-prefix discipline: every `persistentHash` use site
 gets a 6+ byte domain prefix. Prerequisite to credentials, signing, and
 naming. The registry ships alongside the standards pipeline.
+
+**Status 2026/07:** the problem statement is merged upstream as
+**MPS-0027**, and the registry has its first customers — the custody
+and account-authorisation MIP drafts name their tags against it:
+`midnight:custody:inbox:v1` (inbox HKDF info),
+`midnight:account:device:v1` (device commitments), and
+`midnight:account:auth:v1:<circuit>` (per-circuit Schnorr challenges).
+
+A cross-toolchain finding sharpens the hash discipline itself:
+`persistentHash` is **SHA-256 over the compiler's field-aligned
+encoding**, with a documented cross-upgrade stability guarantee, while
+`transientHash` is the Poseidon-family circuit-optimised hash whose
+output is explicitly *not* guaranteed across upgrades — unfit for
+ledger-persisted commitments or any hash independent implementations
+must reproduce. The custody MIP's hash-discipline clause and the
+authorisation MIP's challenge-hash rationale both rest on this
+distinction.
 
 ## Dependencies
 
@@ -20,9 +44,9 @@ naming. The registry ships alongside the standards pipeline.
 
 ## Open questions
 
-### Resolved
+### Earlier local decision
 
-**Centralised registry vs per-protocol prefixes.** Resolved by
+**Centralised registry vs per-protocol prefixes.** Previously recorded by
 [ADR-0001](../../adrs/0001-domain-separation-registry.md): a central
 registry (alternative A), with compile-time enforcement (C) deferred. The
 inventory at `experiments/domain-separation-inventory/` is its first draft.
@@ -34,7 +58,7 @@ circuit, does the prefix change? Carried into the MPS, alongside whether
 separators are frozen at network deployment.
 
 **Audit timing.** When does the registry get a cryptographer sign-off?
-What's the cadence post-v1.0? Cryptographer review gates the registry MIP
+What is the cadence post-v1.0? Cryptographer review gates the registry MIP
 (external dependency).
 
 **Registry interface and query surface.** The registry must be readable
@@ -64,7 +88,7 @@ calls.
 that lets external observers correlate identifiers with domains —
 either by listing keys / accounts per domain or by accepting
 existence-test probes ("is X associated with domain Y?"). The registry
-then leaks participation patterns even when individual hashes don't.
+then leaks participation patterns even when individual hashes do not.
 *Detection:* the registry interface admits prefix → identifiers
 lookups, or scoped existence tests, beyond what protocol participants
 strictly need. *Mitigation:* scope read access — write-only public
@@ -83,7 +107,7 @@ declares).
 
 ## Readings
 
-**v1.0 direction** — alternative **A** (central registry, markdown + audit)
+**Earlier local direction (pending MIP-0021 reconciliation)** — alternative **A** (central registry, markdown + audit)
 selected; compile-time enforcement (**C**) deferred as a later convergence.
 Recorded in [ADR-0001](../../adrs/0001-domain-separation-registry.md), and
 standardised via a solution-agnostic MPS

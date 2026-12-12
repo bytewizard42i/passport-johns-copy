@@ -1,0 +1,192 @@
+{
+  "testId": "W3",
+  "name": "witness-spend",
+  "description": "node acceptance of witness-QSCI contract spends (S5 settle-it)",
+  "verdict": "PASS",
+  "txHash": "00e18429467f7e2b5576eb43f24cb7c13377b15eba3380e48329aa4a1fb4d3d33f",
+  "note": "Node ACCEPTED a contract shielded spend whose QSCI came from the witness — the S5 \"structurally impossible\" reading is refuted on this stack; stateless custody is live.",
+  "details": {
+    "custodyAddress": "a0dfd9b1d57afea4b179ca50902f2c913209e2d5a38172f1079214f529a2db87",
+    "phase1": {
+      "mintTx": "00ab01ffdd88ffa4547b558c5964e1a4c04368e8b17399d50a65144e7f4daa7527",
+      "depositTx": "007da82bff7a284cb16b28410009c2d25c321c96d4c62775023d067dfddd76419a",
+      "mtIndex": "31",
+      "spendTx": "00e18429467f7e2b5576eb43f24cb7c13377b15eba3380e48329aa4a1fb4d3d33f",
+      "resultSurfaceProbes": [
+        {
+          "surface": "private.result",
+          "present": true
+        },
+        {
+          "surface": "private.circuitResult",
+          "present": false
+        },
+        {
+          "surface": "private.returnValue",
+          "present": false
+        },
+        {
+          "surface": "result",
+          "present": false
+        },
+        {
+          "surface": "public.result",
+          "present": false
+        }
+      ],
+      "zswapLocal": {
+        "keys": [
+          "coinPublicKey",
+          "currentIndex",
+          "inputs",
+          "outputs"
+        ],
+        "outputs": [
+          {
+            "coinInfo": {
+              "type": "11081650ed91a6113d78a7a47a89a2283112b2d4e6688c75e9caf88130ef8ab4",
+              "nonce": "29137e62ed90a2041d1620ea02875a958374a78cdf4b58feadeb9b8fea014600",
+              "value": "500"
+            },
+            "recipient": {
+              "is_left": true,
+              "left": "1bd4f827be97ff013c4a702e4b08f30ec378728a54670cf7cc92cb9b1a14eff6",
+              "right": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        ]
+      }
+    },
+    "phase2": {
+      "mintTx": "00b1780f5c52c0c733686faeb532b259299742119a62cd4b7fa7220311a0519f69",
+      "depositTx": "004c7565b2e696a6da358ded79b22ec01297820bf9a9256328d34a18ed15dedb55",
+      "spendTx": "00722f45e2f7b49e49d5b21eb16699eba899a4e96756390ef3cf7f7d2d075743cd",
+      "resultSurface": "private.result",
+      "resultSurfaceProbes": [
+        {
+          "surface": "private.result",
+          "present": true
+        },
+        {
+          "surface": "private.circuitResult",
+          "present": false
+        },
+        {
+          "surface": "private.returnValue",
+          "present": false
+        },
+        {
+          "surface": "result",
+          "present": false
+        },
+        {
+          "surface": "public.result",
+          "present": false
+        }
+      ],
+      "zswapLocal": {
+        "keys": [
+          "coinPublicKey",
+          "currentIndex",
+          "inputs",
+          "outputs"
+        ],
+        "outputs": [
+          {
+            "coinInfo": {
+              "type": "c7a49d48f23713add112f41d699675784c0663587b712c902c1234fb1d69ea5e",
+              "nonce": "af2218d80873a2f9e982a30d46916fb7aa359cabab14e372ce8af58812757e00",
+              "value": "150"
+            },
+            "recipient": {
+              "is_left": true,
+              "left": "1bd4f827be97ff013c4a702e4b08f30ec378728a54670cf7cc92cb9b1a14eff6",
+              "right": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          {
+            "coinInfo": {
+              "type": "c7a49d48f23713add112f41d699675784c0663587b712c902c1234fb1d69ea5e",
+              "nonce": "abc726e63f7fa2876b72de85dc2df448e0424d7ef79346d2844ef510c07f1000",
+              "value": "250"
+            },
+            "recipient": {
+              "is_left": false,
+              "left": "0000000000000000000000000000000000000000000000000000000000000000",
+              "right": "a0dfd9b1d57afea4b179ca50902f2c913209e2d5a38172f1079214f529a2db87"
+            }
+          }
+        ]
+      },
+      "changeCandidates": [
+        "35",
+        "36"
+      ],
+      "spendTxPosition": {
+        "startIndex": 35,
+        "endIndex": 37,
+        "blockHeight": 61,
+        "status": "SUCCESS",
+        "raw": {
+          "id": 38,
+          "hash": "595709934fc10100b9254d1c0af87a51fb9184508190560d299b505caac10160",
+          "startIndex": 35,
+          "endIndex": 37,
+          "transactionResult": {
+            "status": "SUCCESS"
+          },
+          "block": {
+            "height": 61,
+            "hash": "d5e70eb24c4f271d3735e48e87c645702dd319eadbcfb5614e036afae209f0cd"
+          }
+        }
+      },
+      "changeSpendAttempts": [
+        {
+          "mtIndex": "35",
+          "outcome": "accepted",
+          "txId": "009639fd6336ec27fbd8a19e1f4117bcb27196471612e839a2e06f38fb7026336c"
+        }
+      ],
+      "changeSpendTx": "009639fd6336ec27fbd8a19e1f4117bcb27196471612e839a2e06f38fb7026336c",
+      "appendBackupTx": "008253a5b007113b873300ada24408d25377e69e869392708b15ecda8ed44fb924"
+    },
+    "phase3": {
+      "depositTx": "00cc547651e10df8def36dda8f38441bc2aeaa10e981f1af520051f0bda362274e",
+      "firstSpendTx": "000a310783d8cd400beb3751bab38e7c207174d5a7705aa9a26e6f7f5d5df21d4f",
+      "insertCoinMtIndex": "40",
+      "firstSpendCandidates": [
+        "40",
+        "41"
+      ],
+      "firstSpendPosition": {
+        "startIndex": 40,
+        "endIndex": 42,
+        "blockHeight": 83,
+        "status": "SUCCESS",
+        "raw": {
+          "id": 43,
+          "hash": "fd5f4a0b6a4ffa5898c7401611543f0ddf60ca15b5fc0ad2d775ab9992ccf7ad",
+          "startIndex": 40,
+          "endIndex": 42,
+          "transactionResult": {
+            "status": "SUCCESS"
+          },
+          "block": {
+            "height": 83,
+            "hash": "9d4e62f2c54354b92100a97d226b0d271218556de0b5b5890332d10be6783beb"
+          }
+        }
+      },
+      "mtIndexInsideWindow": true,
+      "changeSpendTx": "0045b7c957ef43cb9892439a7103796db6b593d81c95f041a9c5d982998d735b13",
+      "changeSpendOutcome": "accepted"
+    }
+  },
+  "ranAt": "2026-07-08T15:04:14.717Z",
+  "stack": {
+    "node": "midnightntwrk/midnight-node:1.0.0",
+    "indexer": "midnightntwrk/indexer-standalone:4.3.3",
+    "proofServer": "midnightntwrk/proof-server:8.1.0"
+  }
+}

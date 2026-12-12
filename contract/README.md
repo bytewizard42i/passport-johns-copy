@@ -1,0 +1,903 @@
+# Midnight Account Custody — Reference Implementation
+
+The Account Custody Contract (ACC) combines native-asset custody, multi-key
+account authorisation, scoped grants, and recovery in one deployed account.
+This README describes the implementation, its validation, and known limitations.
+The canonical MIPs define the standards; this repository supplies a reference
+implementation, tests, and dated evidence, including known deviations.
+
+**Reconciled 2026/11/02 against Passport
+[`eb7c51f6aabdf40376085d477f15eb3575eee6ef`](https://github.com/midnightntwrk/passport/tree/eb7c51f6aabdf40376085d477f15eb3575eee6ef).**
+The recorded evidence does not establish production readiness or complete
+conformance. In particular, **individual-device removal can leave another
+entry for the same key live** (erratum 8 below). Validation results retain
+their recorded source revision, toolchain, and execution date.
+
+**2026/11/10 source correction:** recovery finalisation now consumes any
+outstanding initial-device bootstrap commitment, including recovery before
+first activation. See [dormant recovery](DORMANT-RECOVERY.md) for the scope,
+validation status, and required handling of existing deployments.
+
+**Signed first-passkey bootstrap.** Accounts on schemas 4, 5, and 6 can commit to
+a temporary Jubjub key before creating their first passkey. Registration
+uses the resulting address as WebAuthn `user.id`, and
+activation requires both a temporary-key approval and the passkey's assertion.
+The [implementation and validation notes](SIGNED-BOOTSTRAP.md) describe
+the reference flow merged in [#216](https://github.com/midnightntwrk/passport/pull/216).
+Canonical MIP-0013 still specifies fixed-key bootstrap. The Passport merge
+does not upgrade existing deployments.
+
+## Contract structure and scope
+
+[`contracts/account.compact`](contracts/account.compact) is the compilation
+root. It imports `CompactStandardLibrary`, includes
+[`webauthn.compact`](contracts/webauthn.compact), imports `WebAuthn<21>`, and
+includes [the P-256 owner arm](contracts/account-p256.compact), [signed bootstrap](contracts/account-bootstrap.compact),
+[authentication-grant issuance](contracts/account-auth-grants.compact), and [authentication-grant use](contracts/account-auth-grant-use.compact).
+Ordinary Jubjub and secp256k1 authorisation lives in `account.compact`;
+P-256's arm is in the included file. The arms share one ledger and internal
+custody/lifecycle functions. They are not separately deployed contracts.
+
+The constructor sets **`spec_version = 6`**. The deployment roster has **67 on-chain circuits**.
+Five are shared, and each owner arm has its own authorisation path. Schema 6 adds three
+`issue_auth_grant_with_<arm>` entry points and the Jubjub and k256 `authenticate_with_grant_<arm>`
+entry points. Each of the four withdrawal operations retains a `_with_grant_<arm>` entry point.
+[Deployment roster](src/wallet/wave-deploy.ts) · [Grant authentication, wallet integration, and conformance](GRANT-AUTHENTICATION.md)
+
+For an unshielded account payment, call
+`payer.withdrawUnshieldedToContract(device, color, amount, recipient)` or
+`payer.withdrawUnshieldedToContractWithGrant(grantee, opening, color, amount, recipient)`.
+Pass the payee's 32-byte contract address. The wallet pairs the payer's signed withdrawal with the
+payee's permissionless `deposit_unshielded` in one transaction. The reference wallet requires
+schema 5 or 6 and the recognised verifier key on both sides. Before requesting approval, it
+checks that the two accounts are distinct and the payer's mirror covers the amount
+in the selected color. K256 contract payments require envelope 0 whether the
+signer is the owner's device or a grantee. An enrolled K256 device can issue
+the grant with envelope 0 or 1.
+The grant pins the immediate payee by
+default when constructed with `spendScope({ withdrawUnshieldedToContract: true, recipient, ... })`.
+Issue it with `payer.issueGrant(device, { grantee, originHash, slot, confirm }, scope, scopeSalt)`.
+Pass the grantee's public credential. The wallet checks the installed spend verifier and asks
+`confirm` to present the requested permission, recipient description, color, caps, and expiry.
+Return true only for an approved request. A wildcard must be explicitly selected with
+`recipientKind: 0n`. It lets the grantee send the permitted value to a contract it controls.
+For a scope that permits both user and contract withdrawals, specify `recipientKind`
+explicitly. A contract-address pin (kind 3) permits only that contract and refuses
+withdrawals to every other address or recipient type. To admit both types in one
+contract-payment grant, select the wildcard (kind 0).
+
+The wallet returns definite node refusals such as `1010 Malformed` to the caller.
+For a temporary DUST shortfall or a confirmed DUST race, it waits ten seconds and retries
+with the original payment approval, up to three times. Before each attempt, the wallet
+checks both account rounds and the payer's mirrored balance for the payment color
+against the approved snapshot. A change raises `ContractPaymentStaleState` before
+proving. The wallet also rechecks the device's authorisation state or the current grant.
+An indexed payment failure raises `ContractPaymentFailed` with its `txId` and `status`.
+If submission may have succeeded but the acknowledgement or receipt is lost,
+`ContractPaymentOutcomeUnknown` carries the balanced transaction identifiers. Resolve them
+with the public data provider before requesting another signature.
+
+Every deposit advances the payee's shared `round`, even across different asset colors.
+Of the payments independently prepared against the same payee round, at most one can
+settle. A permissionless deposit of one raw unit plus the submitter's transaction fee
+can advance that round first. The wallet stops locally if it observes the change
+before proving. A change after that check can still cost a fee and produce
+`FailFallible`. Rebuild from the latest indexed state after the local refusal or
+confirmed failure. Continued contention gives no guaranteed time to settlement.
+
+Run `npm run test:unshielded-contract-offline` after compiling the runtime. With fresh keys, run
+`npm run test:unshielded-contract-keyed` for single-intent assembly and
+`npm run test:unshielded-contract-localnet` for the funded two-account scenario. Run
+`PASSPORT_PAYMENT_STALE_ONLY=1 npm run test:unshielded-contract-localnet` to reproduce
+the stale-payment case. Successful runs write `localnet.json` and `localnet-stale.json`,
+respectively, under `evidence/unshielded-contract-payments/`. Set `EVIDENCE_DIR` to capture
+a run elsewhere. Each completed run records its Git revision, source hashes, and
+the 62 verifier hashes checked on both deployed accounts at a single indexed block. The
+[localnet receipts](evidence/unshielded-contract-payments/localnet.json)
+record twelve transfers on node 2.1.0-rc.4. For each of NIGHT and the faucet token, all six
+combinations of device or grant with Jubjub, K256, or P256 settled, and the payee spent the
+proceeds onward. In the [first funding run](evidence/unshielded-contract-payments/localnet-initial.json)
+the node refused a NIGHT deposit that created change (`OutsideTimeToDismiss`). Preparing a
+wallet output of exactly 360 raw NIGHT units allowed the deposit to settle. The
+[key inventory](evidence/unshielded-contract-payments/keys.json)
+records Compact 0.35.0, runtime 0.20.0, ZKIR 3.1.0-rc.1, and verifier hashes
+for the nine new circuits and the receiving deposit.
+
+The [offline payment suite](src/tests/unshielded-contract-payments.ts) checks the published
+challenges, rejects changed payment inputs and replay, and exercises grant permission, pin,
+cap, expiry, and revocation checks. The [keyed wallet suite](src/tests/unshielded-contract-ledger.ts)
+checks the amount, color, recipient, and segment of both actions. It covers a missing deposit
+operation and a different deposit verifier during wallet preparation. In each case the wallet
+refuses before signing or submitting and both account snapshots stay unchanged.
+The keyed suite also confirms that an absent deposit, or one with a different amount or color,
+leaves a ledger-v9 imbalance before submission. The stale-state test settles a funded
+payee deposit before attempting a prepared payment. It checks for a local stale-state
+refusal and verifies that a freshly prepared payment settles once. An earlier run
+recorded a finalised `FailFallible` with both accounts' payment state preserved.
+[Stale-state receipt](evidence/unshielded-contract-payments/localnet-stale.json) ·
+[Earlier finalised failure](https://github.com/midnightntwrk/passport/blob/f757626077cac3bc975740be0ba78f4494a6090e/contract/evidence/unshielded-contract-payments/localnet-stale.json).
+Node-level rollback for absent or mismatched receipts and
+settlement under concurrent payers still need separate evidence. Run
+`npm run ci:reference` for the existing user withdrawal and shielded payment
+regressions alongside the new offline cases.
+
+Deploy a fresh schema-6 account to issue authentication grants. Connect to an existing account with its original
+compiled contract. For unshielded contract payments, `CustodyAccount` uses the payer's connected executable.
+When called without an executable, `prepareContractPayment` reads the payer's `spec_version` and selects the
+matching reference runtime. Its proving provider still needs the payer's proving keys. Schema-5 and schema-6
+payees share the same deposit verifier, so either can receive from either payer version.
+
+The [local schema-5 package](vendor/passport-reference-account-schema5.tgz) contains the compiler-generated
+runtime, declarations, source map, and seven payment verifier keys. Its `contract/index.js` has SHA-256
+`1870d55a7a8a8570718174ca83286e84f808b6b73ced28853a7c7afc093a9f81`.
+To reproduce it, run the keyed Compact 0.35.0 build at the [archived account revision](https://github.com/midnightntwrk/passport/tree/1c9d7e47c5ad6dd73ddb39f9dbbde0e1188da4f1/contract/contracts).
+From `contract/`, run `python3 scripts/package-schema5-payment-runtime.py /path/to/that/contracts/managed/account --check`.
+The packer verifies each file against the recorded [schema-5 compiler manifest hash](evidence/unshielded-contract-payments/keys.json)
+and compares the rebuilt archive with the committed bytes. Omit `--check` to write the archive.
+Run `npm run test:unshielded-contract-keyed` after a keyed build to exercise all four version combinations.
+Set `PASSPORT_SCHEMA5_PAYMENT_ARTIFACTS` to the original managed account directory to exercise the same tests with its verifier files.
+
+The package exports the generated `ledger(state.data)` reader for the schema in
+the compiled account bundle. For clients that read multiple deployed schemas,
+use `readAccountLedger(state.data, options)`. For example,
+`viewingSnapshot(address, readAccountLedger(state.data))` reads recovery state
+from accounts that support it. Read individual fields supported by the deployed
+schema when using this adapter. Accessing an unavailable field throws.
+Balance and inbox reads use the deployed layout. Counter discovery
+requires rolling device entries, and public-key recovery requires an account that stores a recovery key.
+To decode grant records on schema 3 or 4, pass the deployed bundle's `ledger` export as
+`options.schema3Ledger` or `options.schema4Ledger`, respectively. A wallet can supply
+both readers on every connection. Only grant record lookup and iteration need the
+matching reader. If it is missing, they fail with `account_not_capable`. Schema 5
+decodes its own records. Schema 1 and 2 do not support this wallet's scoped-grant ABI.
+The client presents schema-3 and schema-4 grants with the contract-payment permission disabled.
+Authorising that permission requires a fresh issuance on schema 5 or 6. See the
+[merged amendment](../docs/mps-mip/mips/unshielded-contract-withdrawal-amendment.md) and
+[signing vectors](../docs/mps-mip/mips/unshielded-contract-signing-vectors.json).
+
+| Arm | Signature and binding | Implementation boundary |
+|---|---|---|
+| `jubjub` | Schnorr over JubJub; per-operation SHA-256 challenge with grinding; rolling single-use device entries | Normative MIP-0013 profile. Approval supplies a signature, not the device secret, to proving. |
+| `k256` | ECDSA over secp256k1; enrolled envelope selects `SHA-256(challenge)` or `SHA-256("midnight_signed_message:32:" \|\| challenge)` | Envelope 0 is direct software/HSM/MPC-style signing; envelope 1 models the connector prefix. Reference signers are TypeScript and Rust software implementations. |
+| `p256` | P-256 ECDSA over the WebAuthn envelope; RP hash and exact origin bound to the credential | `wa-json134-or-chrome243`: canonical 134-byte JSON or its exact Chromium GREASE variant; 21-byte origin, 37-byte authenticator data, UP+UV required. This remains a bounded profile. |
+
+[WEBAUTHN.md](WEBAUTHN.md) specifies the exact P-256 profile and exclusions.
+The Ledger pilot adds a Boolean selector to the P-256 authorisation ABI;
+the circuit reconstructs both supported signed byte shapes and verifies the
+selected digest. Recompile and use a fresh deployment for this experiment.
+Custody, grant-scope enforcement, device identity and policy commitments are
+unchanged. The older measurement records below retain their original profile.
+One real Safari account encryption-key rotation is recorded in the
+[passkey experiment](../experiments/passkey-account-flow/README.md); that
+is not general browser, authenticator-extension, variable-JSON, or PRF
+coverage. Per-arm circuits avoid paying the other arms' signature constraints
+in each proof. The [1 October measurements](P256-MEASUREMENTS.md) retain their
+original source/key attribution and are not fresh measurements of later fixes.
+
+**Ledger Flex grant key — passed on localnet, 17 November 2026.** A USB
+Ledger Security Key credential authorised a five-unit ACC grant withdrawal;
+scope, replay and post-revocation refusal checks passed, leaving 95 of the
+100 test units. The [experiment and evidence](../experiments/ledger-flex-account/README.md)
+record the exact profile and build. This is a live grant-key result;
+hardware device-key operations remain a separate test.
+
+**State and authority.** Device arms share the rolling-entry set,
+`device_count`, `device_epoch`, and `auth_nonce`. Cross-arm enrolment accepts
+an already-derived entry. A removal must leave its authorising entry intact;
+this protects the surviving caller, but does not make an opaque entry a
+unique device identity. Recovery finalisation clears the complete device set
+before installing the successor; finalisation also advances the epoch.
+The client default without `opts.recovery` discards the generated birth
+secret. Installed recovery circuits therefore do not by themselves mean an
+account has a usable recovery setup; deployers must supply their recovery
+configuration or publish a usable session while a device remains available.
+
+Ordinary grantees live in the `grants` map. Authentication grants live in `auth_grants`. Withdrawal checks bind the grantee,
+operation, object, scope openings, nonce, expiry, and quantitative bounds.
+Grant calls settle their own record without rolling the owner's entries or
+advancing `auth_nonce`; `revoke_all_grants` advances `grant_generation` and
+clears both maps. An optional immediate-contract-caller pin is checked through
+`kernel.caller()`, not a caller-supplied address. It does not authenticate a
+browser origin or the calling circuit. See [GRANTS-CALLER.md](GRANTS-CALLER.md).
+
+**Security review boundary.** The account's Compact circuits depend on
+witness, signing, inbox, recovery, and deployment code. The wallet supplies `held_coin`
+for shielded withdrawals. Grant authentication adds private signature and policy openings for
+each grantee arm, plus a constrained cofactor chain for Jubjub points. [Account witnesses](src/wallet/witnesses.ts). The encrypted inbox and
+recovery wrapping are client-side cryptography, not inspected by the contract.
+Shielded-spend signatures bind the exact qualified `held_coin`, including `mt_index`;
+trying a different coin-position candidate therefore requires a new signature.
+For unshielded recipients, `UserAddress` takes decoded address bytes, not the
+signing public key. Use the conversion in
+[`src/node/wallet.ts`](src/node/wallet.ts); substituting public-key bytes can
+strand funds at an address the intended recipient does not control.
+
+| Material | Location |
+|---|---|
+| Account wrapper, scope construction, discovery, coin capture | [`src/wallet/`](src/wallet/) |
+| Device/grant signing and WebAuthn adapter | [`signer.ts`](src/wallet/signer.ts), [`signer-p256.ts`](src/wallet/signer-p256.ts), [`webauthn.ts`](src/wallet/webauthn.ts) |
+| Inbox encryption and recovery | [`inbox.ts`](src/wallet/inbox.ts), [`recovery.ts`](src/wallet/recovery.ts), [`recovery-gate.ts`](src/wallet/recovery-gate.ts) |
+| Independent Rust signer and recovery vectors | [`signer-rs/`](signer-rs/), [`buss-rs/`](buss-rs/) (BUSS profile over a pinned upstream `arc-pleiades` revision) |
+| Tests and raw receipts | [`src/tests/`](src/tests/), [`evidence/`](evidence/) |
+| Compiler/dependency and localnet pins | [`package.json`](package.json), [`package-lock.json`](package-lock.json), [`infra/`](infra/) |
+| Test scaffolding, excluded from the deployed ACC | `control.compact`, `faucet.compact`, and `probe-*.compact` in [`contracts/`](contracts/) |
+
+As of 2 November 2026, [EVM/EIP-712 #188](https://github.com/midnightntwrk/passport/pull/188)
+and [Solana/Ed25519 #189](https://github.com/midnightntwrk/passport/pull/189)
+are separate open PRs. They are not in this 52-circuit baseline. Neither are
+the isolated BIP-340 and asset-policy experiments. Adding these arms requires validation of the combined revision and its
+complete circuit roster.
+
+## Account identity for dApps
+
+Store a Passport account as **(network, ACC address)**. For example, when a
+registry registers a name, it verifies who may register that name and records
+the owner's ACC on the selected Midnight network. A resolver update reads the owner from that record. An
+address or key supplied with the update cannot establish who owns the name.
+
+Device keys and grantee keys are authorisation credentials. A grant ID selects
+a delegation from the account. Keep credential changes on the same account
+record throughout its lifetime.
+
+For an action delegated by the account, read the owner ACC from authenticated
+application state. Under the schema-6 authentication API, a request may
+present a grant ID and supported key arm. The ACC checks that the signing
+key derives that ID and has a live grant for the application's caller and
+operation. An application that requires one particular delegate must also
+compare the presented arm and ID with its own authenticated expected key or
+grant binding. It must provide a way for the owner to update that binding
+when the delegate rotates keys.
+
+| Event | What the dApp should do |
+|---|---|
+| The owner replaces an enrolled device | Keep the resource registered to the same ACC. Schema 6 leaves spending and authentication grants in force, both those held by the removed device's key and those issued by that device to other keys. Neither grant record stores an `issued_by` field. Revoke individual grants by IDs identified in the owner's roster or other records. Account-wide revocation covers unknown IDs and is mandatory for suspected compromise. [Device-removal guidance](GRANT-AUTHENTICATION.md#removing-a-device) |
+| The delegate rotates its grantee key | The owner issues a grant for the replacement key and retires the old grant. Verify the new grant under the recorded owner ACC. If the application pins a particular grant ID, change that pin through its authenticated update procedure. |
+| Account recovery finalises | Keep the account and its resources. Recovery advances the device epoch and invalidates earlier grants. Require a fresh issuance and a fresh signature. Reusing the same key, scheme, envelope where applicable, origin, and slot on this account can reproduce the grant ID. Check the current record and its new `issued_at`. |
+
+The MIP-0033 action-authentication API lets a registry verify
+a delegate's signature for a specific update through the recorded owner ACC.
+For a generic resolver operation, a correctly scoped grant can approve updates
+to every name owned by that ACC in the registry. A dApp that offers delegation
+for one name needs a name-specific operation or an authenticated per-name policy.
+[Reference implementation and resolver example](GRANT-AUTHENTICATION.md) · [Local amendment](../docs/mps-mip/mips/mip-0033-grant-key-authentication-amendment.md)
+
+## Standards and grant submission
+
+| Standard | Relationship to this implementation |
+|---|---|
+| [MIP-0012 — Contract Custody](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0012-native-asset-custody.md) | Native unshielded/shielded custody, encrypted inbox, discovery and payment modes. |
+| [MIP-0013 — Account Authorisation](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0013-account-authorisation.md) | JubJub device authorisation, rolling entries, lifecycle and revocation. See the unresolved device-identity issue below. |
+| [MIP-0022 — Account Recovery](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0022-account-recovery.md) | Recovery publication, submission, veto/cancel and finalisation. Atomic entry retirement is implemented. |
+| [MIP-0030 — ECDSA Authorisation](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0030-ecdsa-account-authorisation.md) | Draft extension for ECDSA/WebAuthn; the fixed implementation profile is not a general WebAuthn baseline. |
+| [Scoped Grants and dApp Connection](../docs/mps-mip/mips/mip-xxxx-scoped-grants.md) | Local Draft covering bounded grants plus the wider connection ceremony. Section 12 specifies combined conformance with MIP-0013. |
+
+The grants Draft completed Passport review in
+[PR #195](https://github.com/midnightntwrk/passport/pull/195), merged on
+23 October 2026.
+It is ready for canonical **Draft submission**: copy it as
+`mips/mip-xxxx.md`, retaining `MIP: xxxx` and `Status: Draft`. Its 26 formerly
+local evidence links (19 distinct targets) now use full Passport URLs pinned
+to `eb7c51f6aabdf40376085d477f15eb3575eee6ef`; existing historical pins are
+preserved. Each target path and section anchor was checked against Git.
+No scoped-grants MIP or submission PR was found in the canonical repository
+on 2 November 2026. The
+[MIP-0001 process](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0001-mip-process.md#draft-phase-clarifications)
+permits incomplete Drafts; the formal Draft-to-Proposed acceptance request
+is a later step. Cryptographic review, MIP-0021 domain compatibility,
+conformance and ceremony work remain explicit in Path to Active. Initial
+publication does not close them. Editor numbering and the MPS-0018 linkage
+belong to upstream submission/numbering, not a locally invented number.
+
+The [draft register](../docs/mps-mip/README.md) tracks canonical links.
+Implementation and evidence are distinct from publication, independent review,
+and Path to Active acceptance. Grant issuance requires schema v3: the client
+rejects a missing or older version before requesting a device signature or
+submitting through its low-level issuance method. V3 adds `caller_commit`
+even to unrestricted scopes; a v2 account needs a fresh deployment, not just
+new verifier keys.
+
+## Validation and provenance
+
+Read [GRANTS-COMPLETION.md](GRANTS-COMPLETION.md) first for the **23 October
+2026** validation. Its base is `3fa1b32585032305f3dbef15476dd5fe7fca8a4b`.
+The three Compact source files in that run match the historical baseline
+above. The current `account.compact` additionally includes the
+[dormant-bootstrap correction](DORMANT-RECOVERY.md); that correction is not
+covered by the 23 October proof/node evidence.
+The saved account source SHA-256 is
+`ef1e3d6eb873e91e205c12e07f33cda744d228470dd43a4794cb3784447fd6ae`.
+
+That run freshly generated 52 textual ZKIR files with `--skip-zk`, compared
+them byte for byte with existing artefacts, and used matching cached binary
+ZKIR and proving/verifier keys with integrity checks enabled. **It was not
+a clean regeneration of all keys.** Generated code and keys are ignored by
+Git. All 25 committed input-hash references in the three 23 October records
+match the baseline revision above. The other 45 references concern generated
+artefacts absent from a clean checkout; checking those hashes requires the
+corresponding build outputs.
+
+| Evidence | What passed | Limit of the claim |
+|---|---|---|
+| [23 October build/offline record](GRANTS-COMPLETION.md#reproduction-and-provenance) | TypeScript build, unit, toolchain, grants (127 checks), capability, caller, P-256, recovery simulator and independent Rust cross-implementation checks; ten-wave plans for all three initial arms | Simulator/client checks and saved run results; not an independent audit. |
+| [P-256 grants](evidence/grants-completion-20261023/p256-grants-conformance.json) | Full 52-circuit account; eleven successful funding/lifecycle transactions including three unshielded grant spends; balance 100 → 85; sixteen negative controls | OpenSSL software authenticator. Negatives abort during building against indexed state, with no proving/submission and unchanged serialised state. Successful shielded or forwarded P-256 grant calls are not covered. |
+| [P-256 refusal fixture](evidence/grants-completion-20261023/p256-grant-refusals.json) | Identity-key and fixed-profile authenticator-extension refusals; valid assertion reaches the unfunded custody guard | Restricted three-operation diagnostic deployment, not a full account. Refusals are native argument/profile/build checks. |
+| [Ledger Flex grant experiment](../experiments/ledger-flex-account/README.md) | Two fresh hardware assertions; one accepted five-unit withdrawal on a full 52-circuit account; scope, replay and revoked-grant controls; balance 100 → 95 | Both live assertions used the 134-byte layout; the 243-byte hardware capture passed native offline verification. Negative controls execute locally without proving/submission. No live hardware device-key claim. |
+| [Recovery and grant lifecycle](evidence/grants-completion-20261023/rec-1-9-recovery-conformance.json) | Full account; reconstruction/wrap opening, veto, cancel/resubmit, two recoveries; exactly the authorised successor retained each epoch; old grants stay unusable, reissued JubJub/k256 grants spend | Post-reset-fix proof/node evidence. Negative cases compare specified state fields, not a full state/UTXO snapshot. The explicit future-epoch, differing-counter, pending-device and all-scheme retirement matrix remains broader. |
+| [Caller-bound grants](GRANTS-CALLER.md) | Recorded forwarding and fabricated-caller proof admission checks for the earlier JubJub/k256 tranche | Earlier source/roster; not successful P-256 forwarding on the final combined account. |
+| [ECC adversarial tests](evidence/ecc-validation/README.md) and [review](../research/passport-ecc-validation.md) | 197 runtime cases (accepted and rejected expectations), native preprocessing/mutations, nine MockProver checks and two verifying local full proofs | The runtime record hashes account source `c6888fe` (before the reset); the P-256/WebAuthn and recorded client sources match the pinned baseline above. Client input checks have since changed as described below. The native runner later gained archive prevalidation. Local proofs use test parameters. Not a fresh full-account run or a complete malicious-witness or ECDSA proof audit. |
+
+The 23 October recovery evidence supersedes the older statement that #183
+had only compilation/simulator validation. Earlier receipts retain their
+original compiler, circuit roster and stack attribution; do not combine
+all passing counts into a claim that every current circuit was proved.
+
+### Client input checks
+
+TypeScript JubJub and secp256k1 device and grantee signers require a `bigint`
+secret strictly between zero and the curve order. Rust secret imports reject
+empty, malformed, zero, and out-of-range values; JubJub key generation and
+signing retry a zero random sample. The JubJub signature response parser
+still permits zero.
+Hexadecimal byte decoding rejects malformed characters. `hexToBytes32` rejects
+values longer than 32 bytes; shorter values retain the documented right-zero
+padding. Inbox sealing
+requires exactly 32-byte X25519 keys and coin identifiers, and an unsigned
+128-bit coin value, preventing silent truncation or wrapping. Invalid inbox
+records still return `null` when opened. Node/OpenSSL rejects the tested
+low-order X25519 peers; an independent inbox guard rejects an all-zero shared
+secret if the backend returns one. This is an agreement-result check, not a
+ban on all-zero raw X25519 private-key bytes, which undergo scalar clamping.
+
+`npm run test:input-validation` covers rejection cases, valid boundary
+signatures, and inbox round trips;
+`cargo test --locked --manifest-path signer-rs/Cargo.toml` covers Rust imports
+and zero-sample retry. These checks change the reference clients, not the
+Compact circuits or schema. Historical
+ECC receipts retain their original observations; they are not rerun results
+for these input checks.
+`node --import tsx src/tests/ecc-import-boundaries.ts` writes its receipt to a
+fresh temporary directory by default and prints the path. Set `EVIDENCE_DIR`
+to choose a destination explicitly; historical receipts are not the default.
+
+### Device reconnection and counter discovery
+
+The high-level client's counter hints are scoped to the account, device epoch,
+authorisation arm, public key, and signing profile. The k256 envelope and both
+P-256 policy fields are part of that profile. Every hint is checked against
+current ledger membership before use. Successful calls advance the matching
+hint; recovery observed locally or through the ledger invalidates old epochs.
+
+`resolveUseCounter(device)` retains its `Promise<bigint>` API. Each call performs
+at most 4096 membership probes. If no entry is found, it throws
+`DeviceCounterSearchExhaustedError`, whose `result.cursor` resumes the search.
+An exhausted page means that this search did not find the entry. It does not
+establish that the device is unregistered or that its authority is lost.
+
+For explicit progress and caller-controlled continuation:
+
+```ts
+const page = await account.discoverUseCounter(device, {
+  maxProbes: 512,
+  // Supply either a previously saved cursor or a saved hint, when available.
+  cursor: savedCursor,
+});
+if (page.status === 'found') {
+  await saveCounterHint(JSON.stringify(page.hint));
+  // The high-level account instance now has a checked hint for this device.
+} else {
+  showSearchProgress(page.fromCounter, page.toCounter, page.probes);
+  if (page.cursor !== null) {
+    await saveSearchCursor(JSON.stringify(page.cursor));
+    // Let the caller decide whether to request the next bounded page.
+  } else {
+    // No further range remains in this scan. Stop or deliberately restart.
+    showSearchEnded();
+  }
+}
+```
+
+Cursors and hints are JSON-safe, caller-owned data. Restore a position hint with
+`resolveUseCounter(device, { hint })`; export the latest advanced position with
+`deviceCounterHint(device)` after a successful operation. A hint contains no
+private key, but it identifies a credential and its activity, so keep it in
+wallet-local storage. Persisted hints are optional optimisation data: discovery
+also works without them. Wrong-account or wrong-profile inputs are rejected;
+old-epoch hints are ignored, and old-epoch cursors require a fresh search.
+
+A stale hint first checks counter zero, then uses at most half the remaining
+probe budget for forward resynchronisation, and uses the rest for lower
+counters. Every membership check counts towards `maxProbes`, including hint
+checks. Explicit continuation cursors resume the contiguous scan without
+repeating that hint phase. The cursor stops at the Uint64 boundary; `null`
+means there is no further range in that scan. Queries use a fresh ledger
+snapshot per page. Peer operations can continue between pages. Membership can
+also move behind the cursor, for example after same-epoch re-enrolment; restart
+from zero in that case. No multi-page search proves permanent absence.
+
+`removeDevice(owner, target, { cursor })` supports the same bounded continuation
+for a lost device's target entry. On a fresh client, discover or restore the
+owner's counter first: owner authorisation can also exhaust a page, and that
+error carries an owner-scoped cursor which cannot be used as the target cursor.
+The method still removes one located entry; it does
+not establish complete retirement of every parallel entry for a credential.
+`registerDevice(device)` records the full profile where the epoch is known.
+The legacy `registerDevice(publicKey)` form remains supported by invalidating
+only matching public-key hints, allowing a fresh counter-zero lookup without
+guessing the signing profile.
+
+`npm run test:device-reconnection` covers page boundaries, serialised state,
+profile isolation, stale hints, recovery, and removal. It uses generated entry
+derivations, a snapshot membership fixture, and real generated-runtime account
+calls. It does not establish fresh proof or node admission.
+
+### Grant preflight and explicit expiry
+
+`readOnlyScope` and `spendScope` now require an explicit `expiresAt` Uint64
+`bigint`, measured in whole UNIX seconds. Use `expiresAt: 0n` deliberately for
+never-expiring grants. Omission, numbers, negative values, and overflow are
+rejected; the helpers no longer silently choose unlimited lifetime. Existing
+callers must add their intended expiry decision.
+
+`issueGrant` and `withdrawUnshieldedWithGrant` accept an optional final
+`GrantPreflightOptions` argument, exported from `src/wallet/account.ts`.
+The two shielded spending methods accept `ShieldedGrantOptions`, which also
+supports an explicit `coinId`; non-expiring grants may supply selection alone.
+Finite grants require the complete timing configuration. It supplies:
+
+- `readNodeHeadTimeSeconds`: an asynchronous callback that freshly reads the
+  supported node's current head timestamp and returns whole UNIX seconds as
+  a `bigint`. Do not return an indexer's latest-block timestamp or reuse a
+  previously cached timestamp. The current `PublicDataProvider.queryBlock`
+  exposes hash and height only, so the caller must supply its node adapter.
+- `admissionMarginSeconds`: the supported network's block interval plus
+  admission tolerance, as a non-negative Uint64 `bigint`.
+- `proveAndBalanceSeconds`: the measured proving and balancing budget for
+  this operation, hardware, and stack, in the same representation.
+- `nowSeconds`: an optional wall-clock callback, normally omitted. The default
+  samples the host clock after awaiting the fresh head read. Tests inject it.
+
+The following wrapper makes the application's node reader and measured timing
+inputs explicit, without prescribing an unverified RPC decoder or historical
+network constants:
+
+```ts
+import type { CustodyAccount, GrantPreflightOptions } from './wallet/account.js';
+import type { AnyGrantee, GrantOpening } from './wallet/signer.js';
+
+async function spendGrant(
+  account: CustodyAccount,
+  grantee: AnyGrantee,
+  opening: GrantOpening,
+  color: Uint8Array,
+  amount: bigint,
+  recipient: Uint8Array,
+  readNodeHeadTimeSeconds: () => Promise<bigint>,
+  admissionMarginSeconds: bigint,
+  proveAndBalanceSeconds: bigint,
+) {
+  const timing: GrantPreflightOptions = {
+    readNodeHeadTimeSeconds, admissionMarginSeconds, proveAndBalanceSeconds,
+  };
+  return account.withdrawUnshieldedWithGrant(
+    grantee, opening, color, amount, recipient, timing,
+  );
+}
+```
+
+For a shielded twin, pass timing after the optional `encPk` argument, using
+`undefined` to select the encryption key from the checked ledger snapshot.
+For issuance, pass timing after `scopeSalt`. Missing node data or timing
+configuration refuses finite-expiry operations before a signer is invoked.
+There is no guessed timing default. Explicit zero skips both wall-clock and
+head-time reads while retaining all grant-liveness checks.
+
+Before requesting a grantee signature, the client reads the grant record,
+current device epoch, grant generation, and encryption key from one ledger
+snapshot. Missing, revoked, stale-epoch, and stale-generation records are
+refused. Coin selection is awaited before the snapshot and timing check.
+Finite expiry must exceed both clocks and
+`max(wall clock, node head) + admission margin + prove/balance budget`.
+Equality is refused. The check uses `bigint` throughout without Uint64 wrapping.
+
+After signing, the client checks current liveness, expiry, grant incarnation,
+and grant nonce again. Shielded calls also check the encryption key. A slow
+WebAuthn prompt or intervening state change can therefore cause a refusal
+before dispatch. It does not silently ask for another signature. These checks
+reduce avoidable prompts and known-unusable submissions; they cannot guarantee
+admission while ledger state and network conditions continue changing.
+
+High-level issuance and the three legacy grant spending operations make one submission
+attempt. The unshielded contract payment also supports the bounded DUST retry described
+above. After a refusal, a caller may invoke the high-level method again. It will read
+current state and head time, reassess the horizon, and sign only if still usable. The
+raw `grantContext`, `issueGrantWithAuth`, and `withdraw*WithGrantAuth` surfaces
+remain available for explicit caller-controlled authorisations and negative
+conformance tests. The raw submission methods retry recognised DUST errors.
+Callers using those methods must perform their own preflight checks.
+
+`npm run test:grant-preflight` checks all three spending twins and signing arms,
+clock skew, timing boundaries, serialisation types, no-sign refusals, slow
+signing, state changes, and single-attempt dispatch. A generated-runtime
+journey issues a finite grant, spends through it, and rejects use after
+revocation. Fixture migrations retain deliberate circuit and admission
+negative controls through raw authorisations. This is client and generated-
+runtime evidence, with no new proof, real-browser, or node admission run.
+
+### Multiple shielded coins per asset
+
+The private coin store now retains separate same-colour holdings and binds
+shielded spends to an exact selected coin. See [the multi-coin guide](MULTI-COIN.md)
+for selection, legacy-store migration, spent markers, raw-authorisation
+arguments, validation, and the remaining change-capture/recovery boundaries.
+
+### Durable change capture and recovery backfill
+
+Opt-in durable mode saves the exact input, change, and final transaction
+identifiers before submission. After restart, it distinguishes complete success,
+partial execution, rejection, and unknown outcomes, qualifies the actual change
+commitment, and resumes owner inbox backfill without resending an uncertain
+spend. Grant entries already appended by the circuit are adopted without a
+duplicate append; their recorded and decryptable assurances remain distinct.
+
+See [the durable change guide](DURABLE-CHANGE.md) for encrypted storage, stable
+reconnection, explicit endpoint configuration, interruption handling, and the
+single-writer concurrency profile. Durable mode disables automatic spend
+submission retries, including on raw-authorisation methods. Direct-payment SDK
+composition remains separate work.
+
+### Chain-verified holdings reconstruction
+
+The read-only recovery API classifies inbox, local, and journal descriptions as
+live, spent, or unknown at an indexed, finalised block. It qualifies actual
+commitments, checks applied nullifiers, deduplicates identities, and reports
+coverage and verified subtotals. It requires viewing capability but no device
+signature or trial spend. Optional account application preserves siblings and
+spent markers. See [the chain recovery guide](CHAIN-RECOVERY.md) for bounded
+continuation, provider trust, and remaining gaps. Uncertain journal operations
+remain quarantined.
+
+### Current viewing capability and guardian backup
+
+The [viewing recovery client](VIEWING-RECOVERY.md) verifies recovered material
+against the current encryption public key, persists it in an explicit encrypted
+vault, and rechecks the chain before acknowledging success. It exposes local-key
+currency, guardian-wrap freshness, and pending authority recovery separately.
+Rotation leaves a stale-backup warning until a fresh full-roster session is
+verified. The supported indexed guardian input does not implement transport or
+browser ceremony UX, and a finalisation transaction alone does not establish
+whole-wallet recovery.
+
+## Known issues and remaining validation
+
+1. **Individual-device revocation is incomplete.** `remove_device` removes
+   one rolling entry. A device can enrol another entry for the same key and
+   survive removal; the JubJub probe demonstrates this on-node for both
+   enrolment shapes. The shared lifecycle design affects the account across
+   arms. A contract-maintained device identity is the proposed remedy and
+   changes the ledger schema. The defect remains unresolved in this
+   baseline. See erratum 8 and
+   [`probe-revocation.ts`](src/tests/probe-revocation.ts).
+2. **Key validity at enrolment differs from validity at use.** Opaque device
+   entries/grant IDs can commit unusable keys. The constructor can store an
+   invalid birth recovery key that is refused later. Weak signer-key guards,
+   runtime decoding, and native proof constraints are different layers;
+   the [ECC review](../research/passport-ecc-validation.md) maps them.
+   JubJub's `[8]pk != O` rejects small-order keys but does not itself prove
+   prime-order subgroup membership. K256 checks extracted coordinates,
+   not `pk != default<Secp256k1Point>`; the pinned runtime also validates
+   foreign points. Accepted runtime inputs are not proof-acceptance evidence.
+3. **Encryption/recovery consistency needs review.** Authorised setup or
+   rotation can install unusable X25519 bytes; a recovery wrap may contain
+   a different secret or become stale after rotation. Invalid setup can
+   impair availability or recovery without bypassing authorisation. The
+   client input checks above do not validate installed encryption keys or
+   prove recovery-wrap consistency. Broader signer-randomness and
+   cryptographic review remain open.
+4. **Recovery coverage is not exhaustive.** The reset is implemented and
+   exercised on-node. Explicit adversarial retirement combinations,
+   guardian transport/interoperability, multi-session review, and the
+   viewing-wrap lifecycle remain review/validation work. The
+   [dormant-bootstrap correction](DORMANT-RECOVERY.md) consumes the initial
+   commitment during finalisation; its validation and deployment requirements
+   are separate from the earlier reset evidence. Previously finalised dormant
+   accounts need state inspection and an explicit repair or migration plan.
+5. **Grant and browser conformance remain partial.** Full authoriser/dApp
+   ceremony, browser attack matrix, read-capability handover/re-sealing,
+   non-browser carriage, independent implementation/review, the wider
+   rejection matrix, and the real legacy-account installation control
+   remain in the Draft's Path to Active. A profile-specific P-256 run
+   does not close these items.
+6. **Deployment authority is a custody boundary.** Pin the roster and
+   maintenance policy with the reviewed revision. A live authority can change
+   verification logic; retirement prevents later repairs or arm additions
+   through maintenance. See the deployment section below.
+
+A reproducible review baseline needs the commit and included arms,
+known-issue dispositions, compiler/dependency pins, clean build/key-generation
+results, and scoped regression receipts.
+
+## Pinned toolchain and deployment
+
+The checked-in configuration uses Compact **0.35.0**, language **0.27.0**,
+`--feature-zkir-v3` (ZKIR 3.1), compact-runtime **0.20.0**, compact-js
+**3.0.0-rc.3**, midnight-js **5.0.0-rc.2**, ledger-v9 **1.0.0-rc.5**, and
+wallet-sdk facade **5.0.0-rc.0**. Exact npm resolution is in the lockfile;
+Rust crates have their own lockfiles. These are reproduction pins, not a
+claim that they are the latest upstream releases.
+
+[`infra/docker-compose.yml`](infra/docker-compose.yml) pins node
+**2.1.0-rc.4**, indexer **4.4.0-rc.6-b5e6c809**, and proof server
+**9.0.0-rc.8**. [TOOLCHAIN-0.35.md](TOOLCHAIN-0.35.md) records the 1 October
+image digests and pre-P-256 upgrade run. That report's 36-circuit roster
+predates the 67-circuit schema-6 account.
+
+### Wave deployment and maintenance authority
+
+The [planner](src/wallet/wave-deploy.ts) reads actual verifier-key sizes.
+Its default `VERIFIER_BYTE_BUDGET` is **15,000 bytes** per deploy or maintenance
+wave. With the [schema-6 verifier sizes](evidence/grant-authentication/circuit-sizes.json),
+the planner produces **13 waves** for each initial arm. Recompute the plan when
+keys or the roster change. Activation follows key installation. This working budget is not a measurement of an exact node
+limit or of complete transaction size.
+
+### The maintenance authority sits above the seam, so the last wave retires it
+
+By default the last maintenance update retires the authority by setting an
+empty committee with threshold one. With `retireAuthority: false`, its
+holder can replace an existing operation's verifier using a
+**`VerifierKeyRemove` plus `VerifierKeyInsert` in one update**. A bare insert
+over an existing key is refused. The live/retired controls in
+[`auth-coinless`](src/tests/auth-coinless.ts) demonstrate this distinction;
+a live authority must therefore be included in the custody threat model.
+A retired account needs migration to adopt changed verifier logic or new
+arms. Ledger-schema changes require a fresh deployment regardless.
+
+The planner builds maintenance updates through the ledger API. On these
+pins the SDK maintenance helper hardcodes an incompatible operation/key
+version, and its bare-insert replacement path does not perform the required
+remove-plus-insert. See the source and historical controls rather than
+substituting that helper during reproduction.
+
+### Historical deployment and funding observations
+
+- The original 18-key deployment exceeded the measured ledger-9 block
+  budgets (53,076 bytes written versus 50,000; 2.011 s versus 2.000 s).
+  The later 30-circuit v2 roster deployed in three waves on its older stack.
+  [GRANTS-E2.md](GRANTS-E2.md) and [wave-ceiling.json](evidence/wave-ceiling.json)
+  preserve the measurements. Their 25,000-byte planner budget and measured
+  maintenance-key boundary do not describe the current ten-wave plan.
+- [dismiss-cost.json](evidence/dismiss-cost.json) prices a small NIGHT-funded
+  deposit at 16.504 ms against a 16.266 ms dismissal budget. The recorded
+  limitation concerns the funding leg with NIGHT change, not all unshielded
+  calls. Non-native unshielded grants were subsequently included on-node.
+  NIGHT-funded suites have no replacement full-run evidence here; reproduce
+  the funding probe on the selected stack before claiming that gap closed.
+- The client handles observed Dust-state lag with bounded submission retries.
+  Stale localnet state and TTL expiry can still fail a run; capture the actual
+  failure instead of counting it as a contract rejection. Localnet setup and
+  provider behaviour are in [`src/node/`](src/node/).
+
+## Running
+
+The [reference CI guide](REFERENCE-CI.md) defines the pinned pull-request
+regression lane, bounded proof/localnet lane, retained evidence, and separate
+branch-protection acceptance. It also documents how to reproduce each tier.
+
+Run from `contract/`, using Node.js **>=22.12**, the pinned Compact compiler,
+Rust for the cross-implementation checks, and Docker for node-backed suites.
+Generated code and keys under `contracts/managed/` are not committed.
+`npm run compile` builds the account, control, faucet, block-time, P-256 and
+caller probes; the caller probe uses the flag selection in `package.json`.
+`--skip-zk` alone is not a keyed build and is insufficient for proving.
+
+```sh
+compact update 0.35.0
+npm ci
+npm run compile
+npm run build
+cargo build --locked --manifest-path signer-rs/Cargo.toml
+cargo test --locked --manifest-path signer-rs/Cargo.toml
+
+npm run test:unit
+npm run test:input-validation
+npm run test:device-reconnection
+npm run test:grant-preflight
+npm run test:toolchain-offline
+npm run test:grants-offline
+npm run test:grants-capability-offline
+npm run test:grants-caller-offline
+npm run test:p256-offline
+npm run test:ledger-flex-offline
+npm run test:recovery-offline
+npm run test:recovery-sim
+npm run test:crossimpl-offline
+```
+
+For ECC checks, use the separate
+[reproduction instructions](evidence/ecc-validation/README.md), including
+the pinned native backend and test-parameter limitations. The standalone
+Rust BUSS vectors are documented in [`buss-rs/README.md`](buss-rs/README.md).
+A recorded P-256 full-account proof exhausted an approximately 8 GiB Docker
+VM; the successful [measurement run](P256-MEASUREMENTS.md) used 24 GiB.
+That is an observation, not an exact minimum-memory requirement.
+
+To start the development localnet (omit the macOS override on Linux):
+
+```sh
+printf 'APP__INFRA__SECRET=%s\n' "$(openssl rand -hex 32)" > infra/.env
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.macos.yml up -d
+
+# Public development funding seeds, for this localnet only.
+export WALLET_SEED=0000000000000000000000000000000000000000000000000000000000000001
+export WALLET_SEED_SECONDARY=0000000000000000000000000000000000000000000000000000000000000002
+# Use a fresh output directory so historical receipts are preserved.
+export EVIDENCE_DIR=/tmp/passport-acc-review-evidence
+
+npm run test:p256-grants
+npm run test:p256-grant-refusals
+npm run test:recovery
+```
+
+Wait for node/indexer readiness before testing. Run node suites sequentially:
+they share funding-wallet state and proving resources. If changing Compose
+project names, set the container overrides used by the suites, such as
+`MIDNIGHT_PROOF_CONTAINER`. The evidence writer records configured stack
+tags, with defaults matching Compose; set `MIDNIGHT_NODE_TAG`,
+`MIDNIGHT_INDEXER_TAG`, and `MIDNIGHT_PROOF_TAG` when using different images,
+and capture actual service identities as part of the run.
+
+## Conformance map
+
+This maps executable suites to review areas, not a blanket PASS certificate.
+The dated evidence above determines which source, stack, arm and proof layer
+was actually exercised. In older reports, “both arms” means JubJub and k256.
+
+| Commands (`npm run …`) | Review area and evidence |
+|---|---|
+| `test:unit`, `test:crossimpl-offline` | Client encodings, challenges and independent Rust signer agreement; AUTH-9/10 binding checks. |
+| `test:input-validation` | Client secret-scalar, hexadecimal, X25519 key-length, and inbox coin-encoding boundaries; backend and all-zero agreement refusals, valid signatures, and inbox round trips. |
+| `test:device-reconnection` | Bounded resumable counter discovery, signing-profile isolation, persisted hints, and generated-runtime authorisation after reconnect, removal, and recovery. |
+| `test:grant-preflight` | Pre-sign liveness and expiry checks, explicit timing policy, post-sign state checks, and single-attempt high-level grant submission. |
+| `test:auth-coinless` | JubJub/k256 authorisation, cross-arm enrolment, self-removal and maintenance controls; [0.35 receipts](evidence/compact-0.35/auth-coinless-arms-auth-coinless.json). |
+| `test:auth`, `test:auth-lifecycle`, `test:auth-replay`, `test:auth-crossimpl` | Funded MIP-0013 suites; historical NIGHT-funding limitation applies. |
+| `test:custody-shielded`, `test:custody-discovery`, `test:custody-payments`, `test:leak-audit` | MIP-0012 Testing 1–5, 7–8; historical receipts in `evidence/cust-*.json`. |
+| `test:custody-unshielded` | MIP-0012 Testing 6; distinguish its NIGHT funding from non-native grant tests. |
+| `test:grants-offline`, `test:grants-conformance`, `test:grants-unshielded` | [E1](GRANTS-E1.md), [E2](GRANTS-E2.md), [E3](GRANTS-E3.md), and `evidence/grants-e4-*.json`; later additions are in [GRANTS-COMPLETION.md](GRANTS-COMPLETION.md). `GRANTS_E2_GROUPS` and `GRANTS_E4_GROUPS` truncate their own scenario sequences; they do not select recovery scenarios. |
+| `test:grants-capability-offline`, `test:grants-caller-offline`, `test:grants-caller` | Schema-v3 client gating and immediate caller checks. Capability fixtures do not replace deploying a real legacy account. |
+| `test:p256-offline`, `test:p256`, `test:p256-browser`, `verify:p256-browser` | Fixed WebAuthn profile, proving samples, interactive real-browser experiment and recorded-assertion verification; [profile and evidence](WEBAUTHN.md). |
+| `test:ledger-flex-offline`, `test:ledger-flex-grant` | Captured Ledger signature checks and an interactive localnet grant spend/revocation experiment; [setup and evidence boundaries](WEBAUTHN.md#ledger-flex-grant-experiment). |
+| `test:p256-grants`, `test:p256-grant-refusals` | Full-account spending and separate restricted refusal fixture from 23 October. |
+| `test:recovery-offline`, `test:recovery-sim`, `test:recovery` | Client scheme/codec, simulator and localnet recovery layers respectively; latest node evidence includes two finalisations and grant invalidation/reissue. |
+| `probe:revocation`, `probe:wave-ceiling`, `probe:block-time`, `probe:dismiss-cost` | Diagnostic probes; revocation reports the known defect, not a passing security guarantee. |
+
+FROST committee signing is outside these account suites. General browser
+connection, private-state service integration and independent cryptographic
+review remain separate deliverables. Preserve the difference between a
+client/build refusal, native preprocessing rejection, unsatisfied proof
+constraints, and node rejection of a submitted transaction.
+
+## Spec errata found while implementing
+
+Implementation findings and their dispositions. Items 1–3 describe the
+original specification corrections; follow their upstream links for canonical
+text. Item 7 is corrected in this source; item 8 remains an open design defect.
+
+1. **MIP-0013 §5.1 DST derivation.** The original “zero-padded or hashed
+   to 32 bytes” wording left the construction ambiguous. The reference
+   derives operation DSTs with `persistentHash<[Bytes<64>]>` over the tag
+   padded to 64 bytes. The correction is recorded in
+   [upstream #249](https://github.com/midnightntwrk/midnight-improvement-proposals/pull/249).
+   Compatibility with MIP-0021's naming convention remains explicit review
+   work; this documentation does not change deployed challenge bytes.
+2. **MIP-0013 §3 initial-device bootstrap.** An address-bound entry cannot
+   be computed using the eventual contract address in the constructor.
+   The constructor stores a salted boot commitment; the arm-specific
+   `activate_initial_device_with_<arm>` checks its opening, inserts the
+   address-bound entry, and burns the commitment. See
+   [upstream #250](https://github.com/midnightntwrk/midnight-improvement-proposals/pull/250)
+   and the source's per-arm commitment recipes, which include additional
+   envelope/policy fields where required. Fresh deployments on schemas 4, 5, and 6 support mode 0.
+   The [temporary-key amendment](../docs/mps-mip/mips/mip-0013-temporary-jubjub-bootstrap-amendment.md)
+   adds mode 1, whose constructor commitment does not depend on the final
+   passkey. Its signature-based activation uses a separate ABI and tag family.
+3. **MIP-0012 §6.3 direct-transfer return.** The contract-recipient spend
+   returns `[ShieldedCoinInfo, Maybe<ShieldedCoinInfo>]`: the sent coin as
+   well as change, so the composing client can construct the payee's claim
+   in the same transaction. See
+   [upstream #248](https://github.com/midnightntwrk/midnight-improvement-proposals/pull/248).
+4. **Challenge mismatch rejection.** A tampered JubJub call can fail the
+   ground challenge's `as Field` range check before signature verification.
+   Both that failure and a failed signature equation reject the call; an
+   expected negative is not defined by one error string alone.
+5. **Unmirrored transfers.** The historical unshielded probe observed
+   unsolicited outputs to a contract refused with custom error 186 rather
+   than admitted as unmirrored holdings. That is a ledger observation from
+   the recorded stack, not a claim about every possible funding route or
+   future ledger version. See [`custody-unshielded.ts`](src/tests/custody-unshielded.ts).
+6. **Weak-key rejection and validation layers.** Bare signature equations
+   can degenerate for identity keys. The reference adds key guards, and
+   the pinned runtime/backend impose further point constraints. In the
+   Compact-0.35 `auth-coinless` run, tampered and weak-key negative controls
+   abort during local building; they are not invalid proofs submitted to
+   the node. K256 identity/off-curve cases can be refused during coordinate
+   extraction or runtime validation, rather than only by an explicit
+   contract assertion. The [ECC evidence](evidence/ecc-validation/README.md)
+   separates runtime, native preprocessing, constraint and local-proof
+   checks. A JubJub cofactor guard is not by itself a full subgroup proof,
+   and opaque-key enrolment can still store an unusable commitment.
+7. **MIP-0013 AUTH-6 epoch revocation is defeatable by pre-planting.** AUTH-6
+   revokes a device set by advancing `device_epoch`, so that every entry bound
+   to the old epoch stops matching — revocation without enumerating the set.
+   That reasoning only covers entries derived at *past* epochs. Where devices
+   are enrolled as an already-derived entry (MIP-0013 §6, which the cross-arm
+   case forces), nothing binds the epoch at enrolment, so any authorised
+   device can enrol an entry derived at `device_epoch + 1`. It matches nothing
+   until the bump and authorises immediately after it, which means a
+   compromised device survives the very revocation intended to evict it. **Resolved normatively by [upstream #385](https://github.com/midnightntwrk/midnight-improvement-proposals/pull/385), merged 15 October
+   2026:** MIP-0013 §8/AUTH-6 and MIP-0022 finalisation/REC-8 require atomic
+   retirement, by clearing unchecked opaque entries or enforcing equivalent
+   contract-assigned registration epochs. This includes pending-phase entries
+   and prohibits reactivation after later epoch changes. The reference now calls
+   `devices.resetToDefault()` during finalisation, before inserting the
+   authorised successor. This also removes entries added while recovery was
+   pending. The recovery simulator checks that the actual set contains only
+   that successor, independently of `device_count`. Older deployments retain
+   their installed verifier: adopting this correction requires a verifier
+   update where maintenance remains available, or migration to a corrected
+   deployment where it has been retired. [Passport #183](https://github.com/midnightntwrk/passport/pull/183)
+   initially passed compilation with keygen skipped and simulation. The
+   [23 October run](GRANTS-COMPLETION.md#recovery-and-grant-lifecycle-on-node)
+   subsequently proved and exercised the corrected finalisation twice on a
+   fresh full account, retaining exactly the authorised successor each time.
+   This used matching cached keys after textual ZKIR comparison, not a new
+   clean key-generation run. The explicit future-epoch, differing-counter,
+   pending-device-enrolment and all-scheme retirement matrix remains broader
+   than that run. Individual device removal remains separate (erratum 8).
+8. **MIP-0013 §6 removal removes an entry, not a device, so revocation does
+   not revoke.** The device set holds single-use entries and carries no
+   per-device identity, so nothing constrains a device to exactly one live
+   entry. An enrolled device can enrol a second entry for its *own* key: the
+   seam consumes its current entry and inserts the successor, and the
+   enrolment then inserts the planted one, leaving the device live at two
+   counters with `device_count` inflated by one. A §6 removal takes a single
+   set element, and resolving "which element is this device's" returns the
+   first live counter found, so a revocation removes one of the two and the
+   device keeps authorising on the other. Measured on-node
+   (`src/tests/probe-revocation.ts`, jubjub arm): after the owner revoked it,
+   the device signed a gated call that advanced `auth_nonce` and enrolled a
+   further device of its own choosing.
+
+   **This is not an artefact of entry-based enrolment.** The same bypass runs
+   against the shape §6 describes, where the contract derives the entry
+   in-circuit at the current epoch and use counter 0: once a device has acted,
+   its counter-0 entry is vacant again, so enrolling its own key plants
+   exactly that element. The probe exercises both shapes and both bypass, so
+   deriving the entry in-circuit is not a fix for this.
+
+   The contract cannot close the gap by inspection: it holds an opaque entry,
+   or a key whose other entries it cannot search for, so "this key is already
+   enrolled" is not decidable over the current ledger shape. Stating it as a
+   client obligation, as the §6 note and S11 do, does not hold either, because
+   the party such a rule binds is the adversary in this threat model. **§3
+   needs a per-device identity that the contract maintains**: a stable
+   arm-marked commitment to the address and key, kept in its own set, with the
+   rolling entry derived in-circuit from that commitment, the current epoch,
+   and the counter. Enrolment can then reject a key that is already live, and
+   removal retires the device rather than one of its entries, while cross-arm
+   enrolment survives because the commitment stays opaque to the contract.
+   That is a ledger-schema change, so a redeploy rather than a maintenance
+   update.
+
+   Two further consequences follow from the same root. First, the ledger
+   set is enumerable as opaque entries, but the client cannot reliably
+   attribute all entries to a particular device/key. A planted entry can use
+   an arbitrary counter beyond the client's first bounded discovery page.
+   Resumable lookup can locate a specific live entry, but cannot establish
+   that every parallel entry for that key has been discovered.
+   An owner can remove a known entry other than the authorising entry;
+   finding every entry for one compromised key remains the problem.
+   Second, every plant increments `device_count`, a `Uint<8>`: the generated
+   increment's range check aborts above 255. Repeated planting can make
+   further enrolment fail until entries are removed or recovery resets the
+   set. The range check was inspected in generated code; saturation was
+   not driven to 255 on-node in the recorded probe.

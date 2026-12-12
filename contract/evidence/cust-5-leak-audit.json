@@ -1,0 +1,148 @@
+{
+  "testId": "CUST-5",
+  "name": "leak-audit",
+  "description": "MIP-0012 observer leak audit: conforming path vs public-map control",
+  "verdict": "PASS",
+  "note": "Identical lifecycles through both patterns: the public-map control leaks nonce/color/value into observer surfaces (scanner validated); the conforming stateless path shows zero coin artefacts (INV-2).",
+  "details": {
+    "account": "99d334dc399e25e56365639cb2e440fbbc99ce1dac9e574bb4b6d0add86713c5",
+    "control": "184e3121d188e8d23caa26aa9dfe070197a3cddb013db6a67a036cbf40bc010f",
+    "controlTxs": {
+      "deposit": "00881fb585da73c5358f61833652b6f44ff3d253f49620b3e545a57f797354c004",
+      "spend": "00255c48872cde7b8c8bb30f8dec9fe343aa020663cfad1e1760e02211612ace47"
+    },
+    "controlLeaks": {
+      "tx:00881fb585…:raw": {
+        "nonce": true,
+        "color": true,
+        "valueBE": false,
+        "valueLE": false
+      },
+      "tx:00881fb585…:contractActions": {
+        "nonce": true,
+        "color": true,
+        "valueBE": false,
+        "valueLE": false
+      },
+      "tx:00255c4887…:raw": {
+        "nonce": true,
+        "color": true,
+        "valueBE": false,
+        "valueLE": false
+      },
+      "tx:00255c4887…:contractActions": {
+        "nonce": false,
+        "color": true,
+        "valueBE": false,
+        "valueLE": false
+      },
+      "contractState": {
+        "nonce": false,
+        "color": false,
+        "valueBE": false,
+        "valueLE": false
+      }
+    },
+    "conformingTxs": {
+      "deposit": "0032f86653b5ae82ac1f97e41e9c1d18c657f1ac348fc80659a44186f9c73f05c5",
+      "spend": "006a1651b534831735421342d09a106f006a4fb44ef910e22b0131a2e217dc5d9a",
+      "backfill": "002e17fdba0e724806f02c8df85988f7e518ed386a1ced70e5e51b038442e86b70"
+    },
+    "conformingLeaks": {
+      "deposited": {
+        "tx:0032f86653…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:0032f86653…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:006a1651b5…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:006a1651b5…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:002e17fdba…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:002e17fdba…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "contractState": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        }
+      },
+      "change": {
+        "tx:0032f86653…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:0032f86653…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:006a1651b5…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:006a1651b5…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:002e17fdba…:raw": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "tx:002e17fdba…:contractActions": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        },
+        "contractState": {
+          "nonce": false,
+          "color": false,
+          "valueBE": false,
+          "valueLE": false
+        }
+      }
+    }
+  },
+  "ranAt": "2026-08-27T12:51:27.197Z",
+  "stack": {
+    "node": "midnightntwrk/midnight-node:2.1.0-2e92c4ae642c",
+    "indexer": "midnightntwrk/indexer-standalone:4.4.0-rc.2",
+    "proofServer": "midnightntwrk/proof-server:9.0.0-rc.6"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "testId": "W5",
+  "name": "third-party-deposit",
+  "description": "third-party deposit via advertised key + owner discovery from chain data",
+  "verdict": "PARTIAL",
+  "txHash": "00cbf033a557c0413a718d16e2e89d8284cae104809001ca2886f58c3cfc833ed6",
+  "note": "Deposit, decrypt, and spend all worked, but the contract-address → tx indexer lookup is missing — the discovery loop needs an indexer surface or block scan (C17 sync finding). See details.contractTxLookup.",
+  "details": {
+    "custodyAddress": "78fafde3fb2e7abc05ca9a85960233b722a834418e3ad68987a09073366080f1",
+    "mintTx": "00f85d9e8ea05e8a2d7a00fabf9e3a5cf531ba62f23b03dc40d299cd22bf2beb2a",
+    "advertisedKeyHex": "d176f726bd7f314a86b5cca7b85b53c95a3b23befe9ea508a3675e5f18d9fb47",
+    "depositTx": "0029ed82438fdd88e79ec1f765bf7b06b3e385957d4009450e21b7276169a4f654",
+    "discoveredCoin": {
+      "colorHex": "c232f5d73ae22de5722e251f3c4d67e31650bb089283587d0a612dbe6de16ede",
+      "value": "350",
+      "matches": true
+    },
+    "contractTxLookup": [
+      {
+        "surface": "contractAction(address)",
+        "outcome": "ok: 1 tx(s)"
+      }
+    ],
+    "discoveryGap": "no indexer surface yielded usable candidates by contract address; fell back to the depositor-known txId (recovery/sync needs an indexer surface or block scan)",
+    "candidateSets": [
+      {
+        "source": "fallback: depositor-supplied txId",
+        "candidates": [
+          "44"
+        ]
+      }
+    ],
+    "spendAttempts": [
+      {
+        "source": "fallback: depositor-supplied txId",
+        "mtIndex": "44",
+        "outcome": "accepted",
+        "txId": "00cbf033a557c0413a718d16e2e89d8284cae104809001ca2886f58c3cfc833ed6"
+      }
+    ],
+    "mtIndexSource": "fallback: depositor-supplied txId @ index 44",
+    "spendTx": "00cbf033a557c0413a718d16e2e89d8284cae104809001ca2886f58c3cfc833ed6"
+  },
+  "ranAt": "2026-07-08T15:07:38.052Z",
+  "stack": {
+    "node": "midnightntwrk/midnight-node:1.0.0",
+    "indexer": "midnightntwrk/indexer-standalone:4.3.3",
+    "proofServer": "midnightntwrk/proof-server:8.1.0"
+  }
+}

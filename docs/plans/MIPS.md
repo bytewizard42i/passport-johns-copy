@@ -1,139 +1,192 @@
-# Midnight Passport — MIPs Pipeline
+# Midnight Passport — Standards register
 
-The Midnight Improvement Proposals (MIPs) that Midnight Passport must produce.
-Midnight has no formal improvement-proposal process yet; the Passport MIPs
-are both the vehicle for interoperability and the forcing function that
-creates that process.
+This is the single local register of standards Passport authors, adopts, or
+depends on. Upstream owns normative text and lifecycle; [arc42](../arc42.md)
+owns the architectural overview. [Local file roles](../mps-mip/README.md)
+distinguish pointers, historical copies, local amendments, and working drafts.
 
-The MIPs are the central body of v1.0 deliverables. The October MVP
-consumes them as they firm up — MVP-window MIPs are the ones the MVP
-build depends on; post-MVP MIPs continue toward feature-complete v1.0
-after the October demo.
+**Verified 2026/11/06:** canonical headers were read from a fresh checkout of
+[midnight-improvement-proposals at `02fce36`](https://github.com/midnightntwrk/midnight-improvement-proposals/tree/02fce36cfa44541305310dc25fd38f399dbe8d92).
+The links below follow upstream `main`; the pinned revision records this
+observation. Passport implementation statements refer to fetched `origin/main`
+[`fc19e47`](https://github.com/midnightntwrk/passport/tree/fc19e471536febb2133f20e817847251622dcdf5).
+Publication, acceptance, implementation, and deployment are distinct.
 
-Every MIP ships with a **named external co-author** — unilateral drafts
-become shelfware. The adoption narrative tracks who that co-author is
-for each MIP.
+## Published standards and problem statements
 
-Last updated: 2026/05/20.
+| Canonical document | Status at reviewed revision | Passport role |
+|---|---|---|
+| [MPS-0018 — Multi-key Account Custody](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mps/mps-0018-asset-custody-model.md) | Proposed | C1, C4, C14; custody problem addressed by MIP-0012/0013/0022. |
+| [MPS-0027 — Domain Separation](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mps/mps-0027-domain-separation.md) | Proposed | C8; problem statement for MIP-0021. |
+| [MPS-0039 — Calling a Contract Requires Its Full Compiled Artifacts](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mps/mps-0039-lightweight-contract-interaction.md) | Proposed | C6; heavy artefact distribution, including the prover-key problem addressed by MIP-0020. |
+| [MPS-0040 — Cross-Contract Call Provenance](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mps/mps-0040-cross-contract-call-provenance.md) | Proposed | C1, C2, C12; callee-side authority and immediate caller identity. |
+| [MIP-0012 — Contract Custody of Midnight-Native Assets](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0012-native-asset-custody.md) | Proposed | C4, C1; custody and abstract authorisation seam. |
+| [MIP-0013 — Multi-key Account Authorisation](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0013-account-authorisation.md) | Proposed | C1, C5; bootstrap, device authority and lifecycle, mandatory recovery gate. |
+| [MIP-0020 — On-Demand Prover Keys from Bundled ZKIR](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0020-prover-key-regeneration.md) | Proposed | C6; deterministic regeneration and toolchain compatibility. |
+| [MIP-0021 — Domain-Separation Convention](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0021-domain-separation.md) | Proposed | C8; decentralised convention, explicitly not a central registry. |
+| [MIP-0022 — Recovery Paths for Custody Accounts](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0022-account-recovery.md) | Proposed | C13, C14, C15; recovery authorisation, control and viewing capability. |
+| [MIP-0030 — ECDSA Authorisation for Custody Accounts](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0030-ecdsa-account-authorisation.md) | Draft | C5, C9; k1 signing envelopes and r1 bounded WebAuthn verification. Replaces the former local general scheme-registry draft; no k1 sunset policy. |
 
----
+## Adopted standards and adjacent dependencies
 
-## Pipeline at a glance
+| Canonical document | Status at reviewed revision | Boundary |
+|---|---|---|
+| [MIP-0003 — ECDSA signature support](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0003-ecdsa-support.md) | Accepted | Ledger-level secp256k1 support, distinct from in-circuit authorisation and wallet derivation. |
+| [MIP-0007 — Name Service Registry and Resolver](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0007-name-service-registry-and-resolver.md) | Proposed | Passport adopts this naming direction; `passport.night` issuance and contract-owned-name integration remain dependencies. |
+| [MIP-0008 — CAIP-2 Network Identifiers](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0008-caip-2-network-identifiers.md) | Draft | Network identifier framing; examples are not a ratified registry. |
+| [MIP-0025 — Capsule Runtime](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0025-capsule-runtime.md) | Draft | Adjacent managed-state/client architecture proposal; not an implemented Passport runtime or an adoption decision. |
 
-| MIP | Pipeline ID | Title | When |
-|-----|-------------|-------|------|
-| **MIP-8** | STD-06 | Name service registry | MVP-window |
-| **MIP-3** | STD-04 | Multi-key account | Post-MVP |
-| **MIP-4** | STD-05 | Recovery paths | Post-MVP |
-| **MIP-5** | ECO-01 | dApp ↔ Wallet Connection Protocol | Post-MVP |
-| **MIP-6** | ECO-02 | Privacy-preserving credentials | Post-MVP |
-| **MIP-7** | ECO-03 | DecentralisedAuth | Post-MVP |
+## Implementation and conformance boundary
 
-A cross-cutting prerequisite ships alongside the MIPs:
+The [reference contract](../../contract/README.md) at the reviewed Passport
+revision has **schema v3, 52 non-pure circuits, and JubJub, k256 and p256 arms**.
+It includes signature-gated two-phase recovery and caller-bound grants.
+P-256 uses the bounded `wa-json134` profile; Compact 0.35 already supplies
+native P-256. Browser coverage, general WebAuthn interoperability and a
+complete product remain separate claims.
 
-- **STD-03** — Domain-separation registry. Every `persistentHash` use
-  site gets a prefix. Cryptographer-reviewed; required before
-  credentials, signing, and naming can be ratified. Now framed by
-  [`mps-mip/mps/mps-domain-separation.md`](../mps-mip/mps/mps-domain-separation.md) and
-  decided in [ADR-0001](../adrs/0001-domain-separation-registry.md)
-  (central registry; enforcement deferred); evidenced by
-  `experiments/domain-separation-inventory/`.
+- **Bootstrap:** the boot commitment plus post-deploy activation addresses
+  authorisation erratum 2. Upstream #250 incorporated that design into
+  MIP-0013 §3; it is no longer an outstanding deviation at the reviewed
+  standards revision.
+- **Recovery:** the old branch's absent entry point was a gap against
+  MIP-0013 §8's MUST. Main implements the entry points and #183's atomic
+  device-set reset. [23 October evidence](../../contract/GRANTS-COMPLETION.md)
+  covers two on-node recoveries with source matching this baseline. Matching
+  cached keys were used after textual ZKIR comparison; this is not clean
+  key regeneration or the expanded adversarial retirement matrix. Erratum 7
+  and I-5.4 require retirement even for pre-planted future-epoch entries or
+  entries added while recovery is pending.
+- **Individual removal:** erratum 8 remains open. A device can have enrolled
+  more than one entry; removing an entry is not identity-wide revocation.
+  The device-identity remedy belongs to MIP-0013's design/review work, not a
+  delivered scoped-grants feature. Neither the v2 grant schema nor v3
+  caller binding implements that remedy. Removing a device also leaves its
+  grants valid; the grant draft §7.3 requires the client to call
+  `revoke_all_grants` in the same transaction or immediately afterwards when
+  compromise is suspected.
+- **Scheme naming:** code `k256` maps to MIP-0030 `k1`, and `p256` to `r1`.
+  Canonical boot/device tags are `k1:v2` / `r1:v2`; operation tags use v1.
+  The former local v1 boot/device registry is superseded, not an alternative
+  interoperable encoding.
+- **Domain separation:** MIP-0021 is verified Proposed. Since 2026/11/18
+  (upstream `eb626647`) its convention reserves `mip-NNNN:` for MIP-defined
+  constructions, and the #212 amendment uses it for its new tags. That
+  namespace, the version syntax, and the no-trailing-zero rule require
+  explicit compatibility work for existing Passport domain bytes. The old central
+  registry design in C8 is not adopted upstream. See
+  [ADR-0001](../adrs/0001-domain-separation-registry.md); do not silently
+  change cryptographic constants to make prose appear conformant.
+- **Provenance:** the current account reads immediate caller identity through
+  the Compact kernel. A successful call does not establish the calling
+  circuit, and a caller contract can lend its identity through permissive
+  entry points. Naming integration still needs its own validation.
 
----
+The [contract README](../../contract/README.md) owns detailed limitations;
+publication and a passing reference test do not establish full conformance,
+cryptographic review, or safety of an existing deployment.
 
-## MVP-window MIPs
+## Local drafts and evidence
 
-### Key derivation & address format — adopted upstream, not Passport-authored
+### Unshielded transfers between accounts
 
-The HD derivation tree (`m / 44' / 2400' / account' / role / index`, the role
-table, and coin type **2400**) and the `mn_addr` Bech32m address format are
-already specified in Midnight's WalletEngine Specification (ADR-0017 / 0019 /
-0020, Proposal 0013), and **MIP-0003 (ECDSA support)** extends them. Passport
-**adopts** these rather than drafting parallel standards — ARC's contribution is
-reviewing and strengthening MIP-0003 directly
-([discussion #129](https://github.com/midnightntwrk/midnight-improvement-proposals/discussions/129)).
-The one derivation concern *not* covered upstream — deriving the account root
-from a WebAuthn passkey (PRF → seed) — lives in
-[C9 — Device-bound authentication](components/C9-device-bound-authentication.md)
-and can graduate to its own MIP if it needs to become a standard.
+Passport #223 tracks a proposed local amendment for device- and grant-authorised
+account-to-contract payments. The draft pins MIP-0012, MIP-0013,
+MIP-0030, and MIP-0033 at `6c5d9f0a`. Two-account settlement evidence is due in
+#224, followed by upstream reconciliation in #225.
+[Local amendment](../mps-mip/mips/unshielded-contract-withdrawal-amendment.md) · [Tracking issue #223](https://github.com/midnightntwrk/passport/issues/223)
 
----
+### Temporary Jubjub bootstrap authority
 
-### MIP-8 · STD-06 — Name service registry
+The [local amendment](../mps-mip/mips/mip-0013-temporary-jubjub-bootstrap-amendment.md)
+pins the original MIP-0013 design baseline and companion specifications at upstream
+[`eb626647`](https://github.com/midnightntwrk/midnight-improvement-proposals/tree/eb626647515e1b66916869052fc8e5d23744004c).
+Passport merged the design on 2026/11/24 in [#215](https://github.com/midnightntwrk/passport/pull/215)
+and the reference implementation on 2026/11/29 in [#216](https://github.com/midnightntwrk/passport/pull/216).
+The canonical MIP-0013 bootstrap remains fixed-key. The local merge does
+not upgrade existing deployments.
+The [flow](../protocol-flows/02-temporary-jubjub-bootstrap.md)
+uses the deployed address to register the first passkey. The evidence map
+records the software-authenticator node run, circuit measurements, and coverage
+limits. The later lost-receipt and history-confirmation paths have offline
+client coverage only. [Evidence map](../../contract/evidence/signed-bootstrap/README.md) · [Resume tests](https://github.com/midnightntwrk/passport/blob/941b1b383bb069866607ef528894edb1b9823e3c/contract/src/tests/signed-bootstrap-resume.ts)
 
-**Scope.** On-chain registry binding human-readable names (`alice.midnight`)
-to Passport account anchors, with a resolver surface for chain-native
-addresses and a hook for cross-chain resolution (P10 / C25). Includes
-namehash construction (domain-separated via STD-03), ENSIP-15-aligned
-normalisation, and an anti-squatting policy. The registry / resolver
-split-vs-single question, the anti-squat mechanism, and the cross-chain
-resolution shape remain open in the C2 canvas and resolve inside this MIP.
+[#214](https://github.com/midnightntwrk/passport/issues/214) tracks the upstream amendment
+and [SDK #140](https://github.com/midnightntwrk/midnight-passport-sdk/issues/140) tracks product integration.
 
-ARC's role on this MIP is **co-author / reviewer** — primary authorship
-sits with the Midnight Foundation and a name service provider engaged
-for the registry implementation.
+### Scoped grants and dApp connection
 
-**Maps to component.** [C2 — Name service](components/C2-name-service.md).
+The [grant draft](../mps-mip/mips/mip-xxxx-scoped-grants.md) covers C10–C12 and
+C23: bounded spend authority, lifecycle, redirect consent, sign-in and viewing
+capability hand-off. Read scope is not ledger-enforced. Request proofs sign
+transmitted bytes, without JSON canonicalisation. Sections 11.1 and 11.2
+already define CAIP-25 `scopedProperties` and Open Wallet Standard policy
+mapping; these are not undrafted scopes. Transport/discovery integration,
+interoperability and acceptance remain work. Passport review completed in
+#195; this review did not re-audit unmerged upstream submissions.
 
----
+The local MIP-0033 amendment defines caller-scoped authentication for non-payment operations.
+Passport completed the local review and merged the schema-6 reference implementation.
+The proposed extension specifies when grants held by the removed device's key lose
+on-chain spending and authentication authority. Issue #230 tracks review of these
+changes for upstream submission. [Local amendment](../mps-mip/mips/mip-0033-grant-key-authentication-amendment.md) · [Parent #227](https://github.com/midnightntwrk/passport/issues/227) · [Local review #228](https://github.com/midnightntwrk/passport/issues/228) · [Implementation #229](https://github.com/midnightntwrk/passport/issues/229) · [Upstream review #230](https://github.com/midnightntwrk/passport/issues/230)
 
-## Post-MVP MIPs
+[E1](../../contract/GRANTS-E1.md), [E2/E4](../../contract/GRANTS-E2.md),
+[E3](../../contract/GRANTS-E3.md), and the
+[combined-account record](../../contract/GRANTS-COMPLETION.md) retain their
+run-specific coverage. The E4 addendum records funded unshielded grant spends
+on node for JubJub/k256; the 23 October run adds P-256 unshielded grants.
+Successful P-256 forwarded/shielded grant spends are outside that combined run.
+The E2 missing pre-grants deployment control remains a limitation of that
+specific evidence group; later runs must not silently erase it.
 
-### MIP-3 · STD-04 — Multi-key account
+### Circuit artefact identity, provenance, and reproducibility
 
-**Scope.** On-chain multi-device contract — the authorisation surface that
-allows a single Passport account to be controlled by multiple per-device
-keys, with explicit add / rotate / revoke ceremonies.
+The broader [circuit-artefact MPS draft (PR #172)](https://github.com/midnightntwrk/passport/pull/172)
+is reviewed separately. This documentation change links to that review and
+does not include or absorb the draft. Its unnumbered Proposed header does not
+establish upstream submission.
+MPS-0039 and MIP-0020 cover the published footprint/regeneration work; producer
+identity and broader provenance questions remain distinct. The
+[proving-key experiment](../../experiments/proving-key-regeneration/README.md)
+is present on main. Its historical 30-circuit measurements are not measurements
+of today's 52-circuit account.
 
-**Maps to component.** [C1 — Account-custody contract](components/C1-account-custody-contract.md).
+### Proving cost of non-native signature verification
 
----
+The [non-native signature cost MPS draft (PR #219)](https://github.com/midnightntwrk/passport/pull/219)
+is a local draft, not submitted upstream. It frames the proving cost of
+in-circuit `k1` and `r1` verification as a problem, using the
+[account benchmark](../../experiments/acc-profile/README.md) as evidence. It
+does not propose a solution, and its unnumbered Proposed header does not
+establish upstream submission.
 
-### MIP-4 · STD-05 — Recovery paths
+## Remaining proposal and review scopes
 
-**Scope.** The recovery surface: social recovery via DeRec helpers, plus
-an encrypted-blob backup path for users without a social graph.
+- Connection transport/discovery and privacy-preserving sign-in integration
+  (C23), extending the grant draft's existing carriage/mapping work.
+- Credentials (C18–C21): attestation trees, selective disclosure and nullifiers.
+- PRF-to-device-key portability (C9), separate from direct P-256 WebAuthn.
+- MIP-0030 typed recipes/vectors, UV policy across accepting verifiers,
+  key/scalar enforcement mapping and cryptographic review.
+- Recovery multi-session cryptography, guardian transport/liveness,
+  interoperability and viewing-wrap freshness/rotation.
+- Supported SDK/WASM key-regeneration APIs, compatible profiles and vectors.
 
-**Maps to component.** [C14 — Total-loss recovery flow](components/C14-total-loss-recovery-flow.md).
+Recovery, domain separation, ECDSA authorisation, provenance and on-demand
+prover keys are no longer unclaimed publication slots. Acceptance and
+integration gates remain even after a proposal receives a number.
 
----
+## Process and maintenance
 
-### MIP-5 · ECO-01 — dApp ↔ Wallet Connection Protocol
+Follow [MIP-0001](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0001-mip-process.md)
+and the upstream templates. Keep lifecycle observations here with a date and
+pinned source. Historical snapshots retain their body and section anchors;
+canonical pointers should point directly upstream. New normative changes
+belong upstream, with local differences recorded in arc42 and the contract
+reference. Local `xxxx` filenames do not assign numbers.
 
-**Scope.** The CIP-30 equivalent for Midnight. CAIP-25-shaped, with privacy
-scopes and an asynchronous proof lifecycle. This is what the wider
-ecosystem builds against.
-
-**Maps to component.** [C23 — dApp connection protocol](components/C23-dapp-connection-protocol.md).
-
----
-
-### MIP-6 · ECO-02 — Privacy-preserving credentials
-
-**Scope.** Attestation-tree domain separators, nullifier construction, and
-multi-issuer support for privacy-preserving verifiable credentials.
-
-**Maps to component.** [C20 — Selective-disclosure proof](components/C20-selective-disclosure-proof.md).
-
----
-
-### MIP-7 · ECO-03 — DecentralisedAuth
-
-**Scope.** Privacy-preserving dApp sign-in protocol — the
-"sign-in-with-Passport" primitive that does not leak the user's address or
-identity to the dApp by default. Sister protocol to MIP-5: MIP-5 covers
-connection, MIP-7 covers authentication.
-
-**Maps to component.** [C23 — dApp connection protocol](components/C23-dapp-connection-protocol.md).
-
----
-
-## Process notes
-
-- Each MIP opens as a pull request against the Midnight Improvement
-  Proposals repository.
-- Each MIP names its external co-author at draft time. If no co-author can
-  be named, the MIP is not yet ready to start.
-- MVP-window MIPs are the contract for adoption: if the Foundation and
-  partner wallets cannot consume them, the MVP has not landed.
-
+Earlier internal labels map as follows: MIP-3A → MIP-0012; MIP-3B → MIP-0013;
+MIP-4 → MIP-0022; STD-03 → MPS-0027 / MIP-0021; MIP-8 / STD-06 → MIP-0007
+adoption; MIP-9 → MIP-0030. MIP-5, MIP-6, MIP-7 and MIP-10 are old internal
+connection, credentials, sign-in and grants labels, not those upstream numbers.

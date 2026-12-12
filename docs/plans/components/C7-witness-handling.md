@@ -9,6 +9,16 @@ proof generation (C6) without leaking outside the trusted boundary. The
 interaction point between P6 (key non-exfiltration) and the cryptographic
 stack.
 
+**Status 2026/07:** the account-authorisation MIP materially shrinks
+this boundary for account operations. The witness the prover consumes
+is a one-call Schnorr *signature*, never the device key: proof
+generation cannot exfiltrate a credential it never receives (the MIP's
+non-exfiltration invariant, with a conformance audit enumerating every
+gated call's proving inputs). Witness discipline here now centres on
+the remaining secrets that do enter proofs — shielded coin
+descriptions on the spend path, and any preimage-style credentials in
+legacy or prototype flows.
+
 ## Dependencies
 
 - **C5** — signs over witness commitments.
@@ -18,9 +28,12 @@ stack.
 
 ## Open questions
 
-**Local IPC vs in-process.** Per design doc, the proof server runs
-locally and witnesses cross IPC. Is in-process safer? Different platforms
-(browser vs native) have different answers.
+**Local IPC vs in-process (settled by consequence).** C6's decision —
+browser in-process WASM proving in a dedicated Web Worker as the
+promoted path, the local proof server retired to a self-host and
+development harness — answers this for the browser: witnesses stay
+in-process and never cross an IPC boundary. Alternative C below is the
+de facto shape; the remaining per-platform question is native apps.
 
 **Zeroisation discipline.** Design doc says "immediately after
 derivation". Does the runtime guarantee this, or is it client-side
@@ -50,3 +63,4 @@ identifiable patterns in memory.
 **B — In-process proof generation** (no IPC; tighter coupling).
 
 **C — Per-platform** (browser uses in-process WASM; native uses IPC).
+**Chosen by consequence of C6's browser-proving decision.**
